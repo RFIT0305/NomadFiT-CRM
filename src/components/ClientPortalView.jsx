@@ -34,19 +34,21 @@ export default function ClientPortalView({
   };
 
   const loadClientData = async (currentSession, fallbackMeta = {}) => {
-    if (!currentSession?.user || !supabase) return;
+    if (!currentSession || !currentSession.user || !supabase) return;
     try {
       const user = currentSession.user;
-      const userEmail = user.email || fallbackMeta.email || '';
-      const userPhone =
+      const userEmail = String(user.email || fallbackMeta.email || '');
+      const userPhone = String(
         user.phone ||
-        user.user_metadata?.phone ||
-        fallbackMeta.phone ||
-        '';
-      const userName =
-        user.user_metadata?.full_name ||
-        fallbackMeta.fullName ||
-        (userEmail ? userEmail.split('@')[0] : 'Клиент клуба');
+          (user.user_metadata && user.user_metadata.phone) ||
+          fallbackMeta.phone ||
+          ''
+      );
+      const userName = String(
+        (user.user_metadata && user.user_metadata.full_name) ||
+          fallbackMeta.fullName ||
+          (userEmail ? userEmail.split('@')[0] : 'Клиент клуба')
+      );
 
       let mRow = null;
       try {
@@ -81,7 +83,7 @@ export default function ClientPortalView({
       const safeList = async (fn) => {
         try {
           const res = await fn();
-          return Array.isArray(res?.data) ? res.data : [];
+          return res && Array.isArray(res.data) ? res.data : [];
         } catch {
           return [];
         }
@@ -121,14 +123,14 @@ export default function ClientPortalView({
   };
 
   useEffect(() => {
-    if (session?.user?.id) {
+    if (session && session.user && session.user.id) {
       loadClientData(session);
     }
-  }, [session?.user?.id]);
+  }, [session && session.user && session.user.id]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
-    if (!supabase) {
+    if (!supabase || !supabase.auth) {
       setAuthErr('Не настроен клиент Supabase');
       return;
     }
@@ -149,7 +151,7 @@ export default function ClientPortalView({
             },
           });
           if (error) throw error;
-          if (data?.session) {
+          if (data && data.session) {
             await loadClientData(data.session, {
               fullName: fullName.trim(),
               phone: phone.trim(),
@@ -177,7 +179,7 @@ export default function ClientPortalView({
             },
           });
           if (error) throw error;
-          if (data?.session) {
+          if (data && data.session) {
             await loadClientData(data.session, {
               fullName: fullName.trim(),
               email: email.trim(),
@@ -195,7 +197,7 @@ export default function ClientPortalView({
         }
       }
     } catch (err) {
-      setAuthErr(err?.message || 'Ошибка входа или регистрации');
+      setAuthErr((err && err.message) || 'Ошибка входа или регистрации');
     } finally {
       setAuthBusy(false);
     }
@@ -225,12 +227,12 @@ export default function ClientPortalView({
     if (!cartItems.length || cartTotal <= 0 || !supabase) return;
     setOrdering(true);
     try {
-      const summary = cartItems.map((i) => `${i.title} ×${i.qty}`).join(', ');
+      const summary = cartItems.map((i) => `${i.title} x${i.qty}`).join(', ');
       const { data: createdPay, error } = await supabase
         .from('payments')
         .insert([
           {
-            member_id: memberProfile?.id || null,
+            member_id: (memberProfile && memberProfile.id) || null,
             amount: cartTotal,
             method: payMethod,
             entry_type: 'payment',
@@ -245,16 +247,16 @@ export default function ClientPortalView({
       setCart({});
       showToast(`Заказ оформлен на ${cartTotal.toLocaleString('ru-RU')} ₸`);
       await loadClientData(session);
-      if (createdPay && onReceipt) {
+      if (createdPay && typeof onReceipt === 'function') {
         onReceipt({
           ...createdPay,
-          memberName: memberProfile?.full_name || 'Клиент',
-          phone: memberProfile?.phone,
+          memberName: (memberProfile && memberProfile.full_name) || 'Клиент',
+          phone: memberProfile && memberProfile.phone,
           planName: summary,
         });
       }
     } catch (err) {
-      showToast(err?.message || 'Ошибка оформления заказа');
+      showToast((err && err.message) || 'Ошибка оформления заказа');
     } finally {
       setOrdering(false);
     }
@@ -273,7 +275,7 @@ export default function ClientPortalView({
             </div>
             <button
               type="button"
-              onClick={onSwitchToStaff}
+              onClick={() => onSwitchToStaff && onSwitchToStaff()}
               className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-yellow-400 shrink-0"
             >
               Персонал
@@ -358,7 +360,7 @@ export default function ClientPortalView({
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Алексей Смирнов"
+                  placeholder="Имя Фамилия"
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
@@ -447,23 +449,25 @@ export default function ClientPortalView({
       <header className="max-w-4xl mx-auto border-b border-zinc-800 pb-4 mb-5 flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-lg sm:text-xl font-bold">
-            {memberProfile?.full_name || 'Кабинет клиента'}
+            {(memberProfile && memberProfile.full_name) || 'Кабинет клиента'}
           </h1>
           <p className="text-xs text-zinc-400">
-            {memberProfile?.phone || session?.user?.email || 'Nomad Fitness'}
+            {(memberProfile && memberProfile.phone) ||
+              (session && session.user && session.user.email) ||
+              'Nomad Fitness'}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onSwitchToStaff}
+            onClick={() => onSwitchToStaff && onSwitchToStaff()}
             className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-yellow-400"
           >
             Персонал
           </button>
           <button
             type="button"
-            onClick={() => supabase?.auth?.signOut?.()}
+            onClick={() => supabase && supabase.auth && supabase.auth.signOut && supabase.auth.signOut()}
             className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300"
           >
             Выйти
@@ -647,7 +651,7 @@ export default function ClientPortalView({
                           rel="noreferrer"
                           className="inline-block text-[11px] text-pink-400 hover:underline"
                         >
-                          Instagram →
+                          Instagram
                         </a>
                       )}
                     </div>
