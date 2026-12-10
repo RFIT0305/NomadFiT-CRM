@@ -1,16 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ShoppingCart,
-  Sparkles,
-  Dumbbell,
-  User,
-  LogOut,
-  ExternalLink,
-  CheckCircle2,
-  Plus,
-  Minus,
-  AlertCircle,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 export default function ClientPortalView({
@@ -29,8 +17,6 @@ export default function ClientPortalView({
   const [authErr, setAuthErr] = useState('');
 
   const [activeTab, setActiveTab] = useState('profile'); // profile | shop | feed
-  const [loadingPortal, setLoadingPortal] = useState(false);
-  const [portalErr, setPortalErr] = useState('');
   const [memberProfile, setMemberProfile] = useState(null);
   const [memberships, setMemberships] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -47,10 +33,8 @@ export default function ClientPortalView({
     setTimeout(() => setToast(''), 3000);
   };
 
-  const ensureAndLoadClientData = async (currentSession, fallbackMeta = {}) => {
+  const loadClientData = async (currentSession, fallbackMeta = {}) => {
     if (!currentSession?.user || !supabase) return;
-    setLoadingPortal(true);
-    setPortalErr('');
     try {
       const user = currentSession.user;
       const userEmail = user.email || fallbackMeta.email || '';
@@ -65,68 +49,47 @@ export default function ClientPortalView({
         (userEmail ? userEmail.split('@')[0] : 'Клиент клуба');
 
       let mRow = null;
-
       try {
-        const { data: linkedId, error: rpcErr } = await supabase.rpc(
-          'link_member_by_contact',
-          {
-            p_email: userEmail,
-            p_phone: userPhone,
-          }
-        );
-        if (!rpcErr && linkedId) {
-          const { data } = await supabase
-            .from('members')
-            .select('*')
-            .eq('id', linkedId)
-            .maybeSingle();
-          mRow = data || null;
-        }
-      } catch {
-        // RPC может быть ещё не применена — продолжаем через прямой запрос
-      }
-
-      if (!mRow) {
-        const { data: existingByAuth } = await supabase
+        const { data: byAuth } = await supabase
           .from('members')
           .select('*')
           .eq('auth_user_id', user.id)
           .maybeSingle();
-        mRow = existingByAuth || null;
-      }
+        mRow = byAuth || null;
+      } catch {}
 
       if (!mRow) {
-        const { data: created, error: createErr } = await supabase
-          .from('members')
-          .insert([
-            {
-              full_name: userName,
-              phone: userPhone,
-              email: userEmail,
-              auth_user_id: user.id,
-            },
-          ])
-          .select()
-          .maybeSingle();
-        if (!createErr && created) {
-          mRow = created;
-        }
+        try {
+          const { data: created } = await supabase
+            .from('members')
+            .insert([
+              {
+                full_name: userName,
+                phone: userPhone,
+                email: userEmail,
+                auth_user_id: user.id,
+              },
+            ])
+            .select()
+            .maybeSingle();
+          mRow = created || null;
+        } catch {}
       }
 
       setMemberProfile(mRow);
 
-      const safeSelect = async (promise) => {
+      const safeList = async (fn) => {
         try {
-          const res = await promise;
-          return res?.data || [];
+          const res = await fn();
+          return Array.isArray(res?.data) ? res.data : [];
         } catch {
           return [];
         }
       };
 
-      const [msData, payData, prodData, prData, trData] = await Promise.all([
+      const [msList, payList, prodList, prList, trList] = await Promise.all([
         mRow
-          ? safeSelect(
+          ? safeList(() =>
               supabase
                 .from('memberships')
                 .select('*')
@@ -135,7 +98,7 @@ export default function ClientPortalView({
             )
           : Promise.resolve([]),
         mRow
-          ? safeSelect(
+          ? safeList(() =>
               supabase
                 .from('payments')
                 .select('*')
@@ -144,33 +107,29 @@ export default function ClientPortalView({
                 .limit(20)
             )
           : Promise.resolve([]),
-        safeSelect(supabase.from('shop_products').select('*').order('created_at')),
-        safeSelect(supabase.from('promo_offers').select('*').order('created_at', { ascending: false })),
-        safeSelect(supabase.from('trainers').select('*').order('created_at', { ascending: false })),
+        safeList(() => supabase.from('shop_products').select('*').order('created_at')),
+        safeList(() => supabase.from('promo_offers').select('*').order('created_at', { ascending: false })),
+        safeList(() => supabase.from('trainers').select('*').order('created_at', { ascending: false })),
       ]);
 
-      setMemberships(Array.isArray(msData) ? msData : []);
-      setPayments(Array.isArray(payData) ? payData : []);
-      setProducts(Array.isArray(prodData) ? prodData : []);
-      setPromos(Array.isArray(prData) ? prData : []);
-      setTrainers(Array.isArray(trData) ? trData : []);
-    } catch (err) {
-      setPortalErr(err?.message || 'Ошибка загрузки кабинета клиента');
-    } finally {
-      setLoadingPortal(false);
-    }
+      setMemberships(msList);
+      setPayments(payList);
+      setProducts(prodList);
+      setPromos(prList);
+      setTrainers(trList);
+    } catch {}
   };
 
   useEffect(() => {
     if (session?.user?.id) {
-      ensureAndLoadClientData(session);
+      loadClientData(session);
     }
   }, [session?.user?.id]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     if (!supabase) {
-      setAuthErr('Supabase не настроен');
+      setAuthErr('Не настроен клиент Supabase');
       return;
     }
     setAuthBusy(true);
@@ -191,12 +150,12 @@ export default function ClientPortalView({
           });
           if (error) throw error;
           if (data?.session) {
-            await ensureAndLoadClientData(data.session, {
+            await loadClientData(data.session, {
               fullName: fullName.trim(),
               phone: phone.trim(),
             });
           } else {
-            setAuthMsg('Регистрация отправлена. Проверьте SMS или войдите.');
+            setAuthMsg('Заявка отправлена. Если включено SMS-подтверждение, проверьте телефон.');
           }
         } else {
           const { error } = await supabase.auth.signInWithPassword({
@@ -219,13 +178,13 @@ export default function ClientPortalView({
           });
           if (error) throw error;
           if (data?.session) {
-            await ensureAndLoadClientData(data.session, {
+            await loadClientData(data.session, {
               fullName: fullName.trim(),
               email: email.trim(),
               phone: phone.trim(),
             });
           } else {
-            setAuthMsg('Аккаунт создан! Если включено подтверждение почты, проверьте письмо.');
+            setAuthMsg('Аккаунт создан! Если включено подтверждение почты, проверьте входящие.');
           }
         } else {
           const { error } = await supabase.auth.signInWithPassword({
@@ -244,34 +203,29 @@ export default function ClientPortalView({
 
   const updateCart = (productId, delta) => {
     setCart((prev) => {
-      const nextCount = Math.max(0, (prev[productId] || 0) + delta);
+      const next = Math.max(0, (prev[productId] || 0) + delta);
       const copy = { ...prev };
-      if (nextCount === 0) delete copy[productId];
-      else copy[productId] = nextCount;
+      if (next === 0) delete copy[productId];
+      else copy[productId] = next;
       return copy;
     });
   };
 
-  const cartItems = useMemo(() => {
-    return (products || [])
-      .filter((p) => cart[p.id] > 0)
-      .map((p) => ({
-        ...p,
-        qty: cart[p.id],
-        lineTotal: Number(p.price || 0) * cart[p.id],
-      }));
-  }, [products, cart]);
+  const cartItems = (products || [])
+    .filter((p) => cart[p.id] > 0)
+    .map((p) => ({
+      ...p,
+      qty: cart[p.id],
+      lineTotal: Number(p.price || 0) * cart[p.id],
+    }));
 
-  const cartTotal = useMemo(
-    () => cartItems.reduce((sum, item) => sum + item.lineTotal, 0),
-    [cartItems]
-  );
+  const cartTotal = cartItems.reduce((sum, i) => sum + i.lineTotal, 0);
 
   const handleCheckoutShop = async () => {
     if (!cartItems.length || cartTotal <= 0 || !supabase) return;
     setOrdering(true);
     try {
-      const summaryText = cartItems.map((i) => `${i.title} ×${i.qty}`).join(', ');
+      const summary = cartItems.map((i) => `${i.title} ×${i.qty}`).join(', ');
       const { data: createdPay, error } = await supabase
         .from('payments')
         .insert([
@@ -281,7 +235,7 @@ export default function ClientPortalView({
             method: payMethod,
             entry_type: 'payment',
             sale_category: 'upsell',
-            notes: `Магазин клиента: ${summaryText}`,
+            notes: `Магазин клиента: ${summary}`,
           },
         ])
         .select()
@@ -290,14 +244,13 @@ export default function ClientPortalView({
 
       setCart({});
       showToast(`Заказ оформлен на ${cartTotal.toLocaleString('ru-RU')} ₸`);
-      await ensureAndLoadClientData(session);
-
+      await loadClientData(session);
       if (createdPay && onReceipt) {
         onReceipt({
           ...createdPay,
           memberName: memberProfile?.full_name || 'Клиент',
           phone: memberProfile?.phone,
-          planName: summaryText,
+          planName: summary,
         });
       }
     } catch (err) {
@@ -315,7 +268,7 @@ export default function ClientPortalView({
             <div>
               <h1 className="text-xl font-bold">Кабинет клиента NomadFiT</h1>
               <p className="text-xs text-zinc-400">
-                Самостоятельная регистрация и вход по логину и паролю
+                Регистрация и вход по логину и паролю
               </p>
             </div>
             <button
@@ -370,7 +323,7 @@ export default function ClientPortalView({
                   : 'bg-zinc-950 text-zinc-400 border-zinc-800'
               }`}
             >
-              По почте (Email)
+              По почте
             </button>
             <button
               type="button"
@@ -399,13 +352,13 @@ export default function ClientPortalView({
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             {authMode === 'register' && (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Ваше имя и фамилия</label>
+                <label className="block text-xs text-zinc-400 mb-1">Имя и фамилия</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Например: Алексей Смирнов"
+                  placeholder="Алексей Смирнов"
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
@@ -413,7 +366,7 @@ export default function ClientPortalView({
 
             {contactType === 'email' ? (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Логин (Email)</label>
+                <label className="block text-xs text-zinc-400 mb-1">Email</label>
                 <input
                   type="email"
                   required
@@ -425,7 +378,7 @@ export default function ClientPortalView({
               </div>
             ) : (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Номер телефона</label>
+                <label className="block text-xs text-zinc-400 mb-1">Телефон</label>
                 <input
                   type="tel"
                   required
@@ -471,8 +424,8 @@ export default function ClientPortalView({
               {authBusy
                 ? 'Подождите...'
                 : authMode === 'register'
-                ? 'Зарегистрироваться в клубе'
-                : 'Войти в кабинет'}
+                ? 'Зарегистрироваться'
+                : 'Войти'}
             </button>
           </form>
         </div>
@@ -486,9 +439,8 @@ export default function ClientPortalView({
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 sm:p-6 pb-24">
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-yellow-400 text-zinc-950 font-semibold px-4 py-3 rounded-xl shadow-lg">
-          <CheckCircle2 className="w-5 h-5 shrink-0" />
-          <span>{toast}</span>
+        <div className="fixed bottom-5 right-5 z-50 bg-yellow-400 text-zinc-950 font-semibold px-4 py-3 rounded-xl shadow-lg text-xs">
+          {toast}
         </div>
       )}
 
@@ -501,91 +453,70 @@ export default function ClientPortalView({
             {memberProfile?.phone || session?.user?.email || 'Nomad Fitness'}
           </p>
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onSwitchToStaff}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-yellow-400 shrink-0"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-yellow-400"
           >
-            Режим персонала
+            Персонал
           </button>
           <button
             type="button"
             onClick={() => supabase?.auth?.signOut?.()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 shrink-0"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Выйти</span>
+            Выйти
           </button>
         </div>
       </header>
-
-      {portalErr && (
-        <div className="max-w-4xl mx-auto mb-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{portalErr}</span>
-        </div>
-      )}
 
       <nav className="max-w-4xl mx-auto grid grid-cols-3 gap-2 mb-5">
         <button
           type="button"
           onClick={() => setActiveTab('profile')}
-          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold border ${
+          className={`py-2.5 px-3 rounded-xl text-xs font-bold border ${
             activeTab === 'profile'
               ? 'bg-yellow-400 text-zinc-950 border-yellow-400'
               : 'bg-zinc-900 text-zinc-300 border-zinc-800'
           }`}
         >
-          <User className="w-4 h-4 shrink-0" />
-          <span>Мой абонемент</span>
+          Абонемент
         </button>
-
         <button
           type="button"
           onClick={() => setActiveTab('shop')}
-          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold border ${
+          className={`py-2.5 px-3 rounded-xl text-xs font-bold border ${
             activeTab === 'shop'
               ? 'bg-yellow-400 text-zinc-950 border-yellow-400'
               : 'bg-zinc-900 text-zinc-300 border-zinc-800'
           }`}
         >
-          <ShoppingCart className="w-4 h-4 shrink-0" />
-          <span>Магазин {cartTotal > 0 ? `(${cartTotal.toLocaleString('ru-RU')}₸)` : ''}</span>
+          Магазин {cartTotal > 0 ? `(${cartTotal.toLocaleString('ru-RU')}₸)` : ''}
         </button>
-
         <button
           type="button"
           onClick={() => setActiveTab('feed')}
-          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold border ${
+          className={`py-2.5 px-3 rounded-xl text-xs font-bold border ${
             activeTab === 'feed'
               ? 'bg-yellow-400 text-zinc-950 border-yellow-400'
               : 'bg-zinc-900 text-zinc-300 border-zinc-800'
           }`}
         >
-          <Sparkles className="w-4 h-4 shrink-0" />
-          <span>Акции и тренеры</span>
+          Акции и тренеры
         </button>
       </nav>
 
       <main className="max-w-4xl mx-auto space-y-4">
-        {loadingPortal ? (
-          <div className="p-6 rounded-2xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
-            Загружаем данные кабинета...
-          </div>
-        ) : null}
-
         {activeTab === 'profile' && (
-          <>
+          <div className="space-y-4">
             <div className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-2">
               <div className="text-xs text-zinc-400">Текущий абонемент</div>
               {currentMs ? (
                 <>
                   <div className="text-xl font-bold text-yellow-400">{currentMs.plan_name}</div>
                   <div className="text-sm text-zinc-200">
-                    Действует до: <strong>{currentMs.end_date}</strong> · Статус:{' '}
-                    <strong>{currentMs.status}</strong>
+                    До: <strong>{currentMs.end_date}</strong> · Статус: <strong>{currentMs.status}</strong>
                   </div>
                   {currentMs.remaining_visits !== null && currentMs.remaining_visits !== undefined && (
                     <div className="text-sm text-emerald-300">
@@ -594,9 +525,7 @@ export default function ClientPortalView({
                   )}
                 </>
               ) : (
-                <div className="text-sm text-zinc-400">
-                  Активный абонемент пока не оформлен — обратитесь на ресепшен или оформите доп. услуги в магазине.
-                </div>
+                <div className="text-sm text-zinc-400">Абонемент пока не оформлен</div>
               )}
             </div>
 
@@ -610,20 +539,15 @@ export default function ClientPortalView({
                     key={p.id}
                     className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between text-xs"
                   >
-                    <div>
-                      <div className="font-semibold text-zinc-200">{p.notes || 'Оплата услуг клуба'}</div>
-                      <div className="text-zinc-500">
-                        {p.paid_at ? new Date(p.paid_at).toLocaleDateString('ru-RU') : ''}
-                      </div>
-                    </div>
-                    <div className="font-bold text-yellow-400">
+                    <span>{p.notes || 'Оплата услуг'}</span>
+                    <strong className="text-yellow-400">
                       {Number(p.amount || 0).toLocaleString('ru-RU')} ₸
-                    </div>
+                    </strong>
                   </div>
                 ))
               )}
             </div>
-          </>
+          </div>
         )}
 
         {activeTab === 'shop' && (
@@ -652,9 +576,9 @@ export default function ClientPortalView({
                           <button
                             type="button"
                             onClick={() => updateCart(prod.id, -1)}
-                            className="p-2 rounded-lg bg-zinc-800 text-zinc-200"
+                            className="px-2.5 py-1.5 rounded-lg bg-zinc-800 text-xs"
                           >
-                            <Minus className="w-3.5 h-3.5" />
+                            -
                           </button>
                           <span className="text-xs font-bold w-4 text-center">{qty}</span>
                         </>
@@ -662,10 +586,9 @@ export default function ClientPortalView({
                       <button
                         type="button"
                         onClick={() => updateCart(prod.id, 1)}
-                        className="px-3 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-zinc-950 font-bold text-xs inline-flex items-center gap-1"
+                        className="px-3 py-2 rounded-xl bg-yellow-400 text-zinc-950 font-bold text-xs"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>В корзину</span>
+                        В корзину
                       </button>
                     </div>
                   </div>
@@ -674,27 +597,27 @@ export default function ClientPortalView({
             </div>
 
             {cartItems.length > 0 && (
-              <div className="p-4 rounded-2xl bg-zinc-900 border border-yellow-400/40 space-y-3">
+              <div className="p-4 rounded-2xl bg-zinc-900 border border-yellow-400/40 flex flex-wrap items-center justify-between gap-3">
                 <div className="font-bold text-sm">
-                  Корзина · Итого: {cartTotal.toLocaleString('ru-RU')} ₸
+                  Итого: {cartTotal.toLocaleString('ru-RU')} ₸
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
                   <select
                     value={payMethod}
                     onChange={(e) => setPayMethod(e.target.value)}
                     className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs"
                   >
-                    <option value="kaspi">Kaspi QR / Перевод</option>
-                    <option value="card">Банковская карта</option>
-                    <option value="cash">Наличные на ресепшене</option>
+                    <option value="kaspi">Kaspi QR</option>
+                    <option value="card">Карта</option>
+                    <option value="cash">Наличные</option>
                   </select>
                   <button
                     type="button"
                     disabled={ordering}
                     onClick={handleCheckoutShop}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-bold text-xs"
+                    className="px-4 py-2 rounded-xl bg-emerald-400 text-zinc-950 font-bold text-xs"
                   >
-                    {ordering ? 'Оформляем...' : 'Оплатить заказ'}
+                    {ordering ? 'Оформляем...' : 'Оплатить'}
                   </button>
                 </div>
               </div>
@@ -713,9 +636,7 @@ export default function ClientPortalView({
                       key={st.id}
                       className="shrink-0 w-52 p-3 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5"
                     >
-                      <div className="font-bold text-xs text-white">
-                        {st.partner_name || st.title}
-                      </div>
+                      <div className="font-bold text-xs">{st.partner_name || st.title}</div>
                       <div className="text-xs text-zinc-300">
                         {st.story_caption || st.description || st.title}
                       </div>
@@ -724,10 +645,9 @@ export default function ClientPortalView({
                           href={st.instagram_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-pink-400 hover:underline pt-1"
+                          className="inline-block text-[11px] text-pink-400 hover:underline"
                         >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>Instagram</span>
+                          Instagram →
                         </a>
                       )}
                     </div>
@@ -737,9 +657,9 @@ export default function ClientPortalView({
             )}
 
             <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-2.5">
-              <div className="text-xs font-bold text-yellow-300">Лента акций клуба</div>
+              <div className="text-xs font-bold text-yellow-300">Акции клуба</div>
               {promos.length === 0 ? (
-                <div className="text-xs text-zinc-500">Активных акций пока нет</div>
+                <div className="text-xs text-zinc-500">Акций пока нет</div>
               ) : (
                 promos.map((p) => (
                   <div key={p.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1">
@@ -758,12 +678,9 @@ export default function ClientPortalView({
             </div>
 
             <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-2.5">
-              <div className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-                <Dumbbell className="w-4 h-4" />
-                <span>Тренеры, доступное время и цены</span>
-              </div>
+              <div className="text-xs font-bold text-sky-300">Тренеры, слоты и цены</div>
               {trainers.length === 0 ? (
-                <div className="text-xs text-zinc-500">Расписание тренеров пока не заполнено</div>
+                <div className="text-xs text-zinc-500">Тренеры пока не добавлены</div>
               ) : (
                 trainers.map((tr) => (
                   <div
