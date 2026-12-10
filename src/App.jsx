@@ -4,7 +4,6 @@ import {
   CalendarCheck,
   CreditCard,
   Search,
-  UserPlus,
   CheckCircle2,
   X,
   Phone,
@@ -12,17 +11,12 @@ import {
   Lock,
   LogOut,
   Wallet,
-  Upload,
   StickyNote,
-  Tag,
   MessageCircle,
-  Repeat,
-  ShoppingBag,
-  Sparkles,
-  Dumbbell,
+  ExternalLink,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
-import AddMemberModal from './components/AddMemberModal';
+import ClientSignupModal from './components/ClientSignupModal';
 import MemberCardModal from './components/MemberCardModal';
 import ImportMembersModal from './components/ImportMembersModal';
 import CashReportModal from './components/CashReportModal';
@@ -55,7 +49,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
-  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isSignupOpen, setIsSignupOpen] = useState(false);
   const [isQuickSaleOpen, setIsQuickSaleOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
@@ -398,7 +392,7 @@ export default function App() {
       <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
         <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-xl">
           <div className="flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg">
+            <div className="w-11 h-11 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
               NF
             </div>
             <div>
@@ -452,105 +446,105 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 sm:p-8 pb-24">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 sm:p-6 pb-24">
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-yellow-400 text-zinc-950 font-semibold px-4 py-3 rounded-xl shadow-lg">
-          <CheckCircle2 className="w-5 h-5" />
+          <CheckCircle2 className="w-5 h-5 shrink-0" />
           <span>{toast}</span>
         </div>
       )}
 
-      {/* Шапка */}
-      <header className="max-w-5xl mx-auto flex items-center justify-between border-b border-zinc-800 pb-4 mb-6 gap-2">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
-            NF
+      {/* Устойчивая шапка и панель разделов с подписями */}
+      <header className="max-w-5xl mx-auto border-b border-zinc-800 pb-4 mb-6 space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
+              NF
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate">NomadFiT CRM</h1>
+              <p className="text-xs text-zinc-400 truncate">
+                {session.user.email} · {isAdmin ? 'Администратор' : 'Сотрудник'}
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight">NomadFiT CRM</h1>
-            <p className="text-xs text-zinc-400 hidden sm:block">
-              {session.user.email} · {isAdmin ? 'Администратор' : 'Сотрудник'}
-            </p>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setIsSignupOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-zinc-950 font-bold text-xs sm:text-sm transition shrink-0"
+            >
+              Регистрация клиента
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs transition shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Выйти</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Панель разделов — чёткие кнопки с подписями, без плавающих иконок */}
+        <nav className="flex items-center gap-2 flex-wrap">
           <button
+            type="button"
             onClick={() => {
               setPtModalTab('promos');
               setPtModalOpen(true);
             }}
-            title="Акции и партнёры"
-            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-300 transition"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-amber-300 transition shrink-0"
           >
-            <Sparkles className="w-4 h-4" />
+            Акции и сторис ({promos.length})
           </button>
 
           <button
+            type="button"
             onClick={() => {
               setPtModalTab('trainers');
               setPtModalOpen(true);
             }}
-            title="Тренеры и слоты"
-            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-sky-300 transition"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-sky-300 transition shrink-0"
           >
-            <Dumbbell className="w-4 h-4" />
+            Тренеры ({trainers.length})
           </button>
 
           <button
+            type="button"
             onClick={() => setIsQuickSaleOpen(true)}
-            title="Быстрая продажа / долг"
-            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-emerald-400 transition"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-emerald-300 transition shrink-0"
           >
-            <ShoppingBag className="w-4 h-4" />
+            Продажа / Долг
           </button>
 
           <button
+            type="button"
             onClick={() => setIsSubsOpen(true)}
-            title="Рекуррентные подписки"
-            className="relative flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl text-xs transition"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-violet-300 transition shrink-0"
           >
-            <Repeat className="w-4 h-4 text-violet-400" />
-            <span className="hidden sm:inline">Подписки</span>
-            {stats.pastDueSubs > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
-                {stats.pastDueSubs}
-              </span>
-            )}
+            Подписки ({subscriptions.length})
+            {stats.pastDueSubs > 0 ? ` · ${stats.pastDueSubs} ош.` : ''}
           </button>
 
           <button
+            type="button"
             onClick={() => setIsTariffsOpen(true)}
-            title="Тарифы"
-            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition shrink-0"
           >
-            <Tag className="w-4 h-4 text-yellow-400" />
+            Тарифы
           </button>
 
           <button
+            type="button"
             onClick={() => setIsImportOpen(true)}
-            title="Импорт базы"
-            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition"
+            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition shrink-0"
           >
-            <Upload className="w-4 h-4 text-yellow-400" />
+            Импорт
           </button>
-
-          <button
-            onClick={() => setIsAddOpen(true)}
-            className="flex items-center gap-2 bg-yellow-400 hover:bg-yellow-300 text-zinc-950 font-semibold px-3.5 sm:px-4 py-2.5 rounded-xl text-sm transition"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Новый клиент</span>
-          </button>
-
-          <button
-            onClick={handleLogout}
-            title="Выйти"
-            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
+        </nav>
       </header>
 
       {/* Метрики и касса */}
@@ -593,34 +587,53 @@ export default function App() {
         </div>
       </section>
 
-      {/* Компактная лента акций/партнёров и тренеров */}
+      {/* Лента акций, сторис партнёров и свободных окон тренеров */}
       <section className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
         <div
           onClick={() => {
             setPtModalTab('promos');
             setPtModalOpen(true);
           }}
-          className="p-3.5 rounded-2xl bg-zinc-900/90 hover:border-amber-400/40 border border-zinc-800 cursor-pointer transition"
+          className="p-4 rounded-2xl bg-zinc-900/90 hover:border-amber-400/40 border border-zinc-800 cursor-pointer transition space-y-2.5"
         >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Акции и партнёры ({promos.length})</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-amber-300">
+              Лента акций и сторис партнёров ({promos.length})
             </span>
-            <span className="text-[11px] text-zinc-400">Управление →</span>
+            <span className="text-[11px] text-zinc-400 shrink-0">Открыть ленту →</span>
           </div>
+
           {promos.length === 0 ? (
-            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить акцию или партнёра</div>
+            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить акцию или сторис партнёра</div>
           ) : (
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {promos.slice(0, 4).map((p) => (
+            <div className="space-y-2">
+              {promos.slice(0, 2).map((p) => (
                 <div
                   key={p.id}
-                  className="shrink-0 px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs"
+                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs"
                 >
-                  <span className="font-semibold text-zinc-100">{p.title}</span>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-zinc-100 truncate">
+                      {p.kind === 'partner' && p.partner_name ? `${p.partner_name}: ` : ''}
+                      {p.title}
+                    </div>
+                    {p.instagram_url && (
+                      <a
+                        href={p.instagram_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[11px] text-pink-400 hover:underline mt-0.5"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Instagram</span>
+                      </a>
+                    )}
+                  </div>
                   {p.badge && (
-                    <span className="ml-1.5 text-[10px] text-yellow-400 font-bold">{p.badge}</span>
+                    <span className="px-2 py-0.5 rounded-lg bg-yellow-400/15 text-yellow-300 text-[11px] font-bold shrink-0">
+                      {p.badge}
+                    </span>
                   )}
                 </div>
               ))}
@@ -633,32 +646,36 @@ export default function App() {
             setPtModalTab('trainers');
             setPtModalOpen(true);
           }}
-          className="p-3.5 rounded-2xl bg-zinc-900/90 hover:border-sky-400/40 border border-zinc-800 cursor-pointer transition"
+          className="p-4 rounded-2xl bg-zinc-900/90 hover:border-sky-400/40 border border-zinc-800 cursor-pointer transition space-y-2.5"
         >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-              <Dumbbell className="w-3.5 h-3.5" />
-              <span>Тренеры и окна ({trainers.length})</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-sky-300">
+              Тренеры, цены и окна ({trainers.length})
             </span>
-            <span className="text-[11px] text-zinc-400">Записать / прайс →</span>
+            <span className="text-[11px] text-zinc-400 shrink-0">Записать →</span>
           </div>
+
           {trainers.length === 0 ? (
-            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить тренеров и цены</div>
+            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить тренеров и доступное время</div>
           ) : (
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {trainers.slice(0, 4).map((tr) => (
+            <div className="space-y-2">
+              {trainers.slice(0, 2).map((tr) => (
                 <div
                   key={tr.id}
-                  className="shrink-0 px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs"
+                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs"
                 >
-                  <div className="font-semibold text-zinc-100">
-                    {tr.full_name} · {Number(tr.price_single || 0).toLocaleString('ru-RU')}₸
+                  <div className="min-w-0">
+                    <div className="font-semibold text-zinc-100 truncate">{tr.full_name}</div>
+                    {tr.available_slots && (
+                      <div className="text-[11px] text-emerald-300/90 truncate">{tr.available_slots}</div>
+                    )}
                   </div>
-                  {tr.available_slots && (
-                    <div className="text-[10px] text-emerald-300/90 truncate max-w-[180px]">
-                      {tr.available_slots}
+                  <div className="text-right shrink-0">
+                    <div className="font-bold text-yellow-400">
+                      {Number(tr.price_single || 0).toLocaleString('ru-RU')} ₸
                     </div>
-                  )}
+                    <div className="text-[10px] text-zinc-500">разовая</div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -672,8 +689,12 @@ export default function App() {
             <AlertCircle className="w-5 h-5 shrink-0" />
             <span>{error}</span>
           </div>
-          <button onClick={() => setError('')} className="text-rose-300 hover:text-white">
-            <X className="w-4 h-4" />
+          <button
+            type="button"
+            onClick={() => setError('')}
+            className="px-2 py-1 rounded bg-rose-500/20 text-xs text-rose-200 shrink-0"
+          >
+            Закрыть
           </button>
         </div>
       )}
@@ -691,7 +712,7 @@ export default function App() {
                 <div
                   key={member.id}
                   onClick={() => setSelectedMemberId(member.id)}
-                  className="shrink-0 p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-amber-400/50 cursor-pointer min-w-[200px]"
+                  className="shrink-0 p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-amber-400/50 cursor-pointer min-w-[210px]"
                 >
                   <div className="text-xs font-semibold text-zinc-100 truncate">{member.full_name}</div>
                   <div className="text-[11px] text-amber-300 mt-0.5">
@@ -740,8 +761,9 @@ export default function App() {
           ].map((tabItem) => (
             <button
               key={tabItem.id}
+              type="button"
               onClick={() => setStatusFilter(tabItem.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap border transition ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap border transition shrink-0 ${
                 statusFilter === tabItem.id
                   ? 'bg-yellow-400 text-zinc-950 border-yellow-400 font-semibold'
                   : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-700'
@@ -772,7 +794,7 @@ export default function App() {
                   onClick={() => setSelectedMemberId(member.id)}
                   className="p-4 rounded-2xl bg-zinc-900 hover:bg-zinc-900/80 border border-zinc-800 hover:border-zinc-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer transition"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <span className="font-semibold text-base">{member.full_name}</span>
                       <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${meta.cls}`}>
@@ -780,22 +802,19 @@ export default function App() {
                       </span>
                       {memberSub && (
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border inline-flex items-center gap-1 ${
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
                             memberSub.status === 'past_due'
                               ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                               : 'bg-violet-500/15 text-violet-300 border-violet-500/30'
                           }`}
                         >
-                          <Repeat className="w-3 h-3" />
-                          <span>
-                            Подписка {memberSub.completed_cycles}/{memberSub.total_cycles}
-                          </span>
+                          Подписка {memberSub.completed_cycles}/{memberSub.total_cycles}
                         </span>
                       )}
                     </div>
                     <div className="flex items-center gap-4 text-xs text-zinc-400 mt-1.5 flex-wrap">
                       <span className="flex items-center gap-1">
-                        <Phone className="w-3.5 h-3.5" />
+                        <Phone className="w-3.5 h-3.5 shrink-0" />
                         {member.phone}
                       </span>
                       {ms && (
@@ -815,7 +834,7 @@ export default function App() {
                       )}
                       {member.notes && (
                         <span className="flex items-center gap-1 text-yellow-300/80">
-                          <StickyNote className="w-3 h-3" />
+                          <StickyNote className="w-3 h-3 shrink-0" />
                           {member.notes}
                         </span>
                       )}
@@ -823,11 +842,11 @@ export default function App() {
                   </div>
 
                   <button
+                    type="button"
                     onClick={(e) => handleCheckIn(member, e)}
-                    className="self-start sm:self-center flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-sm font-medium transition"
+                    className="self-start sm:self-center px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-sm font-medium transition shrink-0"
                   >
-                    <CalendarCheck className="w-4 h-4" />
-                    <span>Отметить визит</span>
+                    Отметить визит
                   </button>
                 </div>
               );
@@ -837,9 +856,9 @@ export default function App() {
       </main>
 
       {/* Модальные окна */}
-      <AddMemberModal
-        isOpen={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
+      <ClientSignupModal
+        isOpen={isSignupOpen}
+        onClose={() => setIsSignupOpen(false)}
         tariffs={tariffs}
         existingMembers={members}
         onSuccess={async (msg) => {
