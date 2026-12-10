@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Download, Wallet, CalendarCheck, Receipt } from 'lucide-react';
+import { X, Download, Wallet, CalendarCheck, Receipt, Database } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const PAY_LABELS = {
@@ -7,6 +7,13 @@ const PAY_LABELS = {
   cash: 'Наличные',
   card: 'Банковская карта',
   transfer: 'Перевод',
+};
+
+const CATEGORY_LABELS = {
+  membership: 'Абонементы',
+  subscription: 'Подписки',
+  upsell: 'Допродажи',
+  debt_payment: 'Доплаты долгов',
 };
 
 export default function CashReportModal({ isOpen, onClose, members, onReceipt }) {
@@ -60,6 +67,7 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
   const refundsAmount = payments
     .filter((p) => p.entry_type === 'refund' || Number(p.amount) < 0)
     .reduce((sum, p) => sum + Math.abs(Number(p.amount || 0)), 0);
+  const totalDebt = payments.reduce((sum, p) => sum + Number(p.debt_amount || 0), 0);
 
   const byMethod = payments.reduce((acc, p) => {
     const key = p.method || 'other';
@@ -67,15 +75,23 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
     return acc;
   }, {});
 
+  const byCategory = payments.reduce((acc, p) => {
+    if (p.entry_type === 'refund' || Number(p.amount) < 0) return acc;
+    const key = p.sale_category || 'membership';
+    acc[key] = (acc[key] || 0) + Number(p.amount || 0);
+    return acc;
+  }, {});
+
   const handleExportCsv = () => {
-    const header = 'Дата;Клиент;Тип;Сумма;Способ оплаты\n';
+    const header = 'Дата;Клиент;Тип;Категория;Сумма;Долг;Способ оплаты;Примечание\n';
     const rows = payments
       .map((p) => {
         const dt = new Date(p.paid_at).toLocaleString('ru-RU');
         const name = memberMap[p.member_id]?.full_name || 'Клиент';
         const typeLabel = p.entry_type === 'refund' || Number(p.amount) < 0 ? 'Возврат' : 'Оплата';
+        const catLabel = CATEGORY_LABELS[p.sale_category] || p.sale_category || 'Абонемент';
         const method = PAY_LABELS[p.method] || p.method;
-        return `${dt};${name};${typeLabel};${p.amount};${method}`;
+        return `${dt};${name};${typeLabel};${catLabel};${p.amount};${p.debt_amount || 0};${method};${p.notes || ''}`;
       })
       .join('\n');
 
@@ -84,6 +100,34 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
     const a = document.createElement('a');
     a.href = url;
     a.download = `nomadfit-cash-${period}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleFullBackupJson = async () => {
+    const [{ data: allMembers }, { data: allMs }, { data: allPay }, { data: allSubs }] =
+      await Promise.all([
+        supabase.from('members').select('*'),
+        supabase.from('memberships').select('*'),
+        supabase.from('payments').select('*'),
+        supabase.from('subscriptions').select('*'),
+      ]);
+
+    const payload = {
+      exported_at: new Date().toISOString(),
+      members: allMembers || [],
+      memberships: allMs || [],
+      payments: allPay || [],
+      subscriptions: allSubs || [],
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nomadfit-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -133,6 +177,11 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
                 Возвраты: -{refundsAmount.toLocaleString('ru-RU')} ₸
               </div>
             )}
+            {totalDebt > 0 && (
+              <div className="text-[11px] text-amber-300 mt-0.5">
+                Долги: {totalDebt.toLocaleString('ru-RU')} ₸
+              </div>
+            )}
           </div>
           <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
             <div className="text-xs text-zinc-400 mb-1 flex items-center gap-1">
@@ -143,34 +192,63 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 mb-4 space-y-2">
-          <div className="text-xs font-semibold text-zinc-300">По способам оплаты (итого):</div>
-          {Object.keys(byMethod).length === 0 ? (
-            <div className="text-xs text-zinc-500">Оплат за выбранный период нет</div>
-          ) : (
-            Object.entries(byMethod).map(([method, sum]) => (
-              <div key={method} className="flex justify-between text-xs">
-                <span className="text-zinc-400">{PAY_LABELS[method] || method}</span>
-                <span className="font-semibold text-zinc-100">{Number(sum).toLocaleString('ru-RU')} ₸</span>
-              </div>
-            ))
-          )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+          <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5">
+            <div className="text-xs font-semibold text-zinc-300">По способам оплаты:</div>
+            {Object.keys(byMethod).length === 0 ? (
+              <div className="text-xs text-zinc-500">Нет данных</div>
+            ) : (
+              Object.entries(byMethod).map(([method, sum]) => (
+                <div key={method} className="flex justify-between text-xs">
+                  <span className="text-zinc-400">{PAY_LABELS[method] || method}</span>
+                  <span className="font-semibold text-zinc-100">
+                    {Number(sum).toLocaleString('ru-RU')} ₸
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5">
+            <div className="text-xs font-semibold text-zinc-300">По источникам:</div>
+            {Object.keys(byCategory).length === 0 ? (
+              <div className="text-xs text-zinc-500">Нет данных</div>
+            ) : (
+              Object.entries(byCategory).map(([cat, sum]) => (
+                <div key={cat} className="flex justify-between text-xs">
+                  <span className="text-zinc-400">{CATEGORY_LABELS[cat] || cat}</span>
+                  <span className="font-semibold text-zinc-100">
+                    {Number(sum).toLocaleString('ru-RU')} ₸
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
         </div>
 
         <div className="mb-4">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
             <span className="text-xs font-semibold text-zinc-300">
               Операции ({payments.length})
             </span>
-            {payments.length > 0 && (
+            <div className="flex items-center gap-3">
               <button
-                onClick={handleExportCsv}
-                className="flex items-center gap-1.5 text-xs text-yellow-400 hover:text-yellow-300"
+                onClick={handleFullBackupJson}
+                className="flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Скачать CSV</span>
+                <Database className="w-3.5 h-3.5" />
+                <span>Бэкап JSON</span>
               </button>
-            )}
+              {payments.length > 0 && (
+                <button
+                  onClick={handleExportCsv}
+                  className="flex items-center gap-1 text-xs text-yellow-400 hover:text-yellow-300"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {loading ? (
@@ -188,8 +266,11 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
                     className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 flex items-center justify-between gap-2 text-xs"
                   >
                     <div>
-                      <div className="font-medium text-zinc-200">{m?.full_name || 'Клиент'}</div>
+                      <div className="font-medium text-zinc-200">
+                        {m?.full_name || 'Гость / Допродажа'}
+                      </div>
                       <div className="text-[11px] text-zinc-500">
+                        {p.notes ? `${p.notes} · ` : ''}
                         {new Date(p.paid_at).toLocaleString('ru-RU', {
                           day: '2-digit',
                           month: '2-digit',
@@ -208,8 +289,9 @@ export default function CashReportModal({ isOpen, onClose, members, onReceipt })
                         onClick={() =>
                           onReceipt?.({
                             ...p,
-                            memberName: m?.full_name || 'Клиент',
+                            memberName: m?.full_name || 'Гость / Допродажа',
                             phone: m?.phone,
+                            planName: p.notes,
                           })
                         }
                         title="Чек"
