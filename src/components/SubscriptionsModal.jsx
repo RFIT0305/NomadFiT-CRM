@@ -170,3 +170,147 @@ export default function SubscriptionsModal({
       onToast('Автосписание отменено');
       await onRefresh?.();
     } catch (err) {
+      onError?.(err.message || 'Не удалось отменить подписку');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Repeat className="w-5 h-5 text-yellow-400" />
+            <div>
+              <h2 className="text-lg font-bold">Рекуррентные подписки</h2>
+              <p className="text-[11px] text-zinc-400">
+                Режим песочницы (sandbox) — проверка автосписаний до подключения эквайринга
+              </p>
+            </div>
+          </div>
+          <button onClick={onClose} className="text-zinc-400 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex gap-2 overflow-x-auto pb-3 mb-3">
+          {[
+            { id: 'all', label: `Все (${subscriptions.length})` },
+            {
+              id: 'active',
+              label: `Активные (${subscriptions.filter((s) => s.status === 'active').length})`,
+            },
+            {
+              id: 'past_due',
+              label: `Ошибки оплаты (${subscriptions.filter((s) => s.status === 'past_due').length})`,
+            },
+            {
+              id: 'canceled',
+              label: `Отменённые (${subscriptions.filter((s) => s.status === 'canceled').length})`,
+            },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setFilter(tab.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap border transition ${
+                filter === tab.id
+                  ? 'bg-yellow-400 text-zinc-950 border-yellow-400 font-semibold'
+                  : 'bg-zinc-950 text-zinc-300 border-zinc-800'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {filtered.length === 0 ? (
+          <div className="text-center py-10 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-400">
+            Подписок в этом разделе пока нет. Оформить подписку можно в карточке любого клиента.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filtered.map((sub) => {
+              const member = memberMap[sub.member_id];
+              const meta = STATUS_META[sub.status] || STATUS_META.active;
+              const isBusy = busyId === sub.id;
+
+              return (
+                <div
+                  key={sub.id}
+                  className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-zinc-100">
+                          {member?.full_name || 'Клиент'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] border ${meta.cls}`}>
+                          {meta.label}
+                        </span>
+                      </div>
+                      <div className="text-xs text-zinc-400 mt-1 flex flex-wrap gap-3">
+                        <span>{sub.plan_name}</span>
+                        <span className="text-yellow-400 font-semibold">
+                          {Number(sub.amount).toLocaleString('ru-RU')} ₸ / {sub.interval_days} дн.
+                        </span>
+                        <span>
+                          Платежей: {sub.completed_cycles} из {sub.total_cycles}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-1 flex items-center gap-3">
+                        <span className="flex items-center gap-1">
+                          <CreditCard className="w-3 h-3" />
+                          {sub.card_mask || '•••• 4242'} ({sub.provider})
+                        </span>
+                        <span>След. списание: {sub.next_charge_date}</span>
+                      </div>
+                      {sub.last_error && (
+                        <div className="text-[11px] text-rose-400 mt-1 flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>{sub.last_error}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {(sub.status === 'active' || sub.status === 'past_due') && (
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-800/80">
+                      <button
+                        disabled={isBusy}
+                        onClick={() => handleSimulateSuccessCharge(sub)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Тест: Списать месяц (+30 дн.)</span>
+                      </button>
+
+                      <button
+                        disabled={isBusy}
+                        onClick={() => handleSimulateFailedCharge(sub)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 text-[11px] font-medium"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Тест: Отказ карты</span>
+                      </button>
+
+                      <button
+                        disabled={isBusy}
+                        onClick={() => handleCancelSubscription(sub)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-zinc-800 text-[11px]"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        <span>Отменить</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
