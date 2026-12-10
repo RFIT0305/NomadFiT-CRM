@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Users,
   CalendarCheck,
   CreditCard,
   Search,
   CheckCircle2,
-  X,
   Phone,
   AlertCircle,
   Lock,
@@ -64,10 +63,10 @@ export default function App() {
 
   const isAdmin = role === 'admin';
 
-  const showToast = (msg) => {
+  const showToast = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3000);
-  };
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -75,20 +74,28 @@ export default function App() {
       return;
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthLoading(false);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        setSession(data?.session || null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        setAuthLoading(false);
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
+      setSession(newSession || null);
     });
 
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      listener?.subscription?.unsubscribe?.();
+    };
   }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (!supabase) return;
     setLoginSubmitting(true);
     setError('');
     try {
@@ -98,14 +105,16 @@ export default function App() {
       });
       if (authErr) throw authErr;
     } catch (err) {
-      setError(err.message || 'Неверный логин или пароль');
+      setError(err?.message || 'Неверный логин или пароль');
     } finally {
       setLoginSubmitting(false);
     }
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
     setMembers([]);
     setSubscriptions([]);
     setPromos([]);
@@ -114,7 +123,7 @@ export default function App() {
     setSelectedMemberId(null);
   };
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     if (!session || !supabase || viewMode !== 'staff') return;
 
     setLoading(true);
@@ -209,17 +218,17 @@ export default function App() {
       setTodayRevenue(dayRev);
       setMonthTotal(mRev);
     } catch (err) {
-      setError(err.message || 'Ошибка загрузки данных');
+      setError(err?.message || 'Ошибка загрузки данных');
     } finally {
       setLoading(false);
     }
-  };
+  }, [session, viewMode]);
 
   useEffect(() => {
     if (session && viewMode === 'staff') {
       loadData();
     }
-  }, [session, viewMode]);
+  }, [session, viewMode, loadData]);
 
   if (viewMode === 'client') {
     return (
@@ -340,7 +349,7 @@ export default function App() {
       showToast(`Визит отмечен: ${member.full_name}`);
       await loadData();
     } catch (err) {
-      setError(err.message || 'Ошибка при отметке визита');
+      setError(err?.message || 'Ошибка при отметке визита');
     }
   };
 
