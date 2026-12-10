@@ -1,17 +1,23 @@
-import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, AlertTriangle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-const PLAN_PRESETS = [
-  { label: '1 мес Безлимит', name: 'Безлимит 1 мес', days: 30, visits: '', price: '15000' },
-  { label: '3 мес Безлимит', name: 'Безлимит 3 мес', days: 90, visits: '', price: '39000' },
-  { label: '6 мес Безлимит', name: 'Безлимит 6 мес', days: 180, visits: '', price: '69000' },
-  { label: '12 мес Безлимит', name: 'Безлимит 12 мес', days: 365, visits: '', price: '119000' },
-  { label: '12 тренировок', name: '12 тренировок', days: 30, visits: '12', price: '13000' },
-  { label: 'Разовый визит', name: 'Разовый визит', days: 1, visits: '1', price: '2500' },
+const FALLBACK_PRESETS = [
+  { id: 'p1', title: '1 мес Безлимит', plan_name: 'Безлимит 1 мес', days_count: 30, visits_limit: null, price: 15000 },
+  { id: 'p2', title: '3 мес Безлимит', plan_name: 'Безлимит 3 мес', days_count: 90, visits_limit: null, price: 39000 },
+  { id: 'p3', title: '12 тренировок', plan_name: '12 тренировок', days_count: 30, visits_limit: 12, price: 13000 },
+  { id: 'p4', title: 'Разовый визит', plan_name: 'Разовый визит', days_count: 1, visits_limit: 1, price: 2500 },
 ];
 
-export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) {
+export default function AddMemberModal({
+  isOpen,
+  onClose,
+  tariffs = [],
+  existingMembers = [],
+  onSuccess,
+  onError,
+  onReceipt,
+}) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
@@ -22,13 +28,31 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
   const [payMethod, setPayMethod] = useState('kaspi');
   const [saving, setSaving] = useState(false);
 
+  const presets = tariffs.length > 0 ? tariffs : FALLBACK_PRESETS;
+
+  useEffect(() => {
+    if (isOpen && presets[0]) {
+      setPlanName(presets[0].plan_name);
+      setDaysCount(presets[0].days_count);
+      setVisitsLimit(presets[0].visits_limit ? String(presets[0].visits_limit) : '');
+      setPrice(String(presets[0].price ?? 0));
+    }
+  }, [isOpen, tariffs]);
+
   if (!isOpen) return null;
 
+  const normalizePhone = (p) => String(p || '').replace(/[^\d+]/g, '');
+  const cleanPhone = normalizePhone(phone);
+  const duplicateMember =
+    cleanPhone.length >= 7
+      ? existingMembers.find((m) => normalizePhone(m.phone) === cleanPhone)
+      : null;
+
   const applyPreset = (p) => {
-    setPlanName(p.name);
-    setDaysCount(p.days);
-    setVisitsLimit(p.visits);
-    setPrice(p.price);
+    setPlanName(p.plan_name);
+    setDaysCount(p.days_count);
+    setVisitsLimit(p.visits_limit ? String(p.visits_limit) : '');
+    setPrice(String(p.price ?? 0));
   };
 
   const handleSubmit = async (e) => {
@@ -49,6 +73,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
       const startDate = new Date();
       const endDate = new Date();
       endDate.setDate(startDate.getDate() + Number(daysCount || 30));
+      const endDateStr = endDate.toISOString().slice(0, 10);
 
       const totalV = visitsLimit ? Number(visitsLimit) : null;
       const numericPrice = Number(price || 0);
@@ -62,7 +87,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
             total_visits: totalV,
             remaining_visits: totalV,
             start_date: startDate.toISOString().slice(0, 10),
-            end_date: endDate.toISOString().slice(0, 10),
+            end_date: endDateStr,
             status: 'active',
             price: numericPrice,
           },
@@ -71,16 +96,23 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
         .single();
       if (msErr) throw msErr;
 
+      let createdPayment = null;
       if (numericPrice > 0) {
-        const { error: pErr } = await supabase.from('payments').insert([
-          {
-            member_id: newMember.id,
-            membership_id: newMs.id,
-            amount: numericPrice,
-            method: payMethod,
-          },
-        ]);
+        const { data: pData, error: pErr } = await supabase
+          .from('payments')
+          .insert([
+            {
+              member_id: newMember.id,
+              membership_id: newMs.id,
+              amount: numericPrice,
+              method: payMethod,
+              entry_type: 'payment',
+            },
+          ])
+          .select()
+          .single();
         if (pErr) throw pErr;
+        createdPayment = pData;
       }
 
       setFullName('');
@@ -89,6 +121,16 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
       setVisitsLimit('');
       onClose();
       onSuccess(`Клиент ${newMember.full_name} добавлен`);
+
+      if (createdPayment && onReceipt) {
+        onReceipt({
+          ...createdPayment,
+          memberName: newMember.full_name,
+          phone: newMember.phone,
+          planName: newMs.plan_name,
+          endDate: endDateStr,
+        });
+      }
     } catch (err) {
       onError(err.message || 'Не удалось сохранить клиента');
     } finally {
@@ -106,22 +148,21 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
           </button>
         </div>
 
-        {/* Быстрые пресеты тарифов */}
         <div className="mb-4">
-          <div className="text-[11px] text-zinc-400 mb-1.5">Быстрый выбор тарифа:</div>
+          <div className="text-[11px] text-zinc-400 mb-1.5">Тарифы клуба:</div>
           <div className="flex flex-wrap gap-1.5">
-            {PLAN_PRESETS.map((p) => (
+            {presets.map((p) => (
               <button
-                key={p.label}
+                key={p.id || p.title}
                 type="button"
                 onClick={() => applyPreset(p)}
                 className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
-                  planName === p.name
+                  planName === p.plan_name
                     ? 'bg-yellow-400 text-zinc-950 border-yellow-400 font-semibold'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700'
                 }`}
               >
-                {p.label}
+                {p.title} · {Number(p.price || 0).toLocaleString('ru-RU')}₸
               </button>
             ))}
           </div>
@@ -150,6 +191,14 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
               placeholder="+7 777 000 00 00"
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-yellow-400"
             />
+            {duplicateMember && (
+              <div className="mt-1.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Номер уже есть в базе: <strong>{duplicateMember.full_name}</strong>. Проверьте перед созданием.
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -210,12 +259,12 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess, onError }) 
           </div>
 
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Заметка / Тренер / Цель (необязательно)</label>
+            <label className="block text-xs text-zinc-400 mb-1">Заметка / Тренер / Цель</label>
             <input
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Например: Персональные у Романа, вечерняя группа"
+              placeholder="Например: Персональные у Романа"
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-yellow-400"
             />
           </div>
