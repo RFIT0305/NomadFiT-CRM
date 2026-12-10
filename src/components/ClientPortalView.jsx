@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Plus,
   Minus,
+  AlertCircle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -17,8 +18,6 @@ export default function ClientPortalView({
   onSwitchToStaff,
   onReceipt,
 }) {
-  // По умолчанию открываем вкладку регистрации на экране логина/пароля,
-  // чтобы новый клиент мог сразу зарегистрироваться сам или переключиться на «Вход»
   const [authMode, setAuthMode] = useState('register'); // register | login
   const [contactType, setContactType] = useState('email'); // email | phone
   const [email, setEmail] = useState('');
@@ -30,6 +29,8 @@ export default function ClientPortalView({
   const [authErr, setAuthErr] = useState('');
 
   const [activeTab, setActiveTab] = useState('profile'); // profile | shop | feed
+  const [loadingPortal, setLoadingPortal] = useState(false);
+  const [portalErr, setPortalErr] = useState('');
   const [memberProfile, setMemberProfile] = useState(null);
   const [memberships, setMemberships] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -47,26 +48,33 @@ export default function ClientPortalView({
   };
 
   const ensureAndLoadClientData = async (currentSession, fallbackMeta = {}) => {
-    if (!currentSession || !supabase) return;
+    if (!currentSession?.user || !supabase) return;
+    setLoadingPortal(true);
+    setPortalErr('');
     try {
-      const userEmail = currentSession.user.email || fallbackMeta.email || '';
+      const user = currentSession.user;
+      const userEmail = user.email || fallbackMeta.email || '';
       const userPhone =
-        currentSession.user.phone ||
-        currentSession.user.user_metadata?.phone ||
+        user.phone ||
+        user.user_metadata?.phone ||
         fallbackMeta.phone ||
         '';
       const userName =
-        currentSession.user.user_metadata?.full_name ||
+        user.user_metadata?.full_name ||
         fallbackMeta.fullName ||
         (userEmail ? userEmail.split('@')[0] : 'Клиент клуба');
 
       let mRow = null;
+
       try {
-        const { data: linkedId } = await supabase.rpc('link_member_by_contact', {
-          p_email: userEmail,
-          p_phone: userPhone,
-        });
-        if (linkedId) {
+        const { data: linkedId, error: rpcErr } = await supabase.rpc(
+          'link_member_by_contact',
+          {
+            p_email: userEmail,
+            p_phone: userPhone,
+          }
+        );
+        if (!rpcErr && linkedId) {
           const { data } = await supabase
             .from('members')
             .select('*')
@@ -75,81 +83,96 @@ export default function ClientPortalView({
           mRow = data || null;
         }
       } catch {
-        // Если RPC ещё не создан, пробуем найти или создать напрямую
+        // RPC может быть ещё не применена — продолжаем через прямой запрос
       }
 
       if (!mRow) {
         const { data: existingByAuth } = await supabase
           .from('members')
           .select('*')
-          .eq('auth_user_id', currentSession.user.id)
+          .eq('auth_user_id', user.id)
           .maybeSingle();
         mRow = existingByAuth || null;
       }
 
       if (!mRow) {
-        const { data: created } = await supabase
+        const { data: created, error: createErr } = await supabase
           .from('members')
           .insert([
             {
               full_name: userName,
               phone: userPhone,
               email: userEmail,
-              auth_user_id: currentSession.user.id,
+              auth_user_id: user.id,
             },
           ])
           .select()
-          .single();
-        mRow = created || null;
+          .maybeSingle();
+        if (!createErr && created) {
+          mRow = created;
+        }
       }
 
       setMemberProfile(mRow);
 
-      const [
-        { data: msData },
-        { data: payData },
-        { data: prodData },
-        { data: prData },
-        { data: trData },
-      ] = await Promise.all([
+      const safeSelect = async (promise) => {
+        try {
+          const res = await promise;
+          return res?.data || [];
+        } catch {
+          return [];
+        }
+      };
+
+      const [msData, payData, prodData, prData, trData] = await Promise.all([
         mRow
-          ? supabase
-              .from('memberships')
-              .select('*')
-              .eq('member_id', mRow.id)
-              .order('created_at', { ascending: false })
-          : Promise.resolve({ data: [] }),
+          ? safeSelect(
+              supabase
+                .from('memberships')
+                .select('*')
+                .eq('member_id', mRow.id)
+                .order('created_at', { ascending: false })
+            )
+          : Promise.resolve([]),
         mRow
-          ? supabase
-              .from('payments')
-              .select('*')
-              .eq('member_id', mRow.id)
-              .order('paid_at', { ascending: false })
-              .limit(20)
-          : Promise.resolve({ data: [] }),
-        supabase.from('shop_products').select('*').eq('in_stock', true).order('created_at'),
-        supabase.from('promo_offers').select('*').eq('is_active', true).order('created_at', { ascending: false }),
-        supabase.from('trainers').select('*').eq('is_active', true).order('created_at', { ascending: false }),
+          ? safeSelect(
+              supabase
+                .from('payments')
+                .select('*')
+                .eq('member_id', mRow.id)
+                .order('paid_at', { ascending: false })
+                .limit(20)
+            )
+          : Promise.resolve([]),
+        safeSelect(supabase.from('shop_products').select('*').order('created_at')),
+        safeSelect(supabase.from('promo_offers').select('*').order('created_at', { ascending: false })),
+        safeSelect(supabase.from('trainers').select('*').order('created_at', { ascending: false })),
       ]);
 
-      setMemberships(msData || []);
-      setPayments(payData || []);
-      setProducts(prodData || []);
-      setPromos(prData || []);
-      setTrainers(trData || []);
-    } catch (e) {
-      console.error(e);
+      setMemberships(Array.isArray(msData) ? msData : []);
+      setPayments(Array.isArray(payData) ? payData : []);
+      setProducts(Array.isArray(prodData) ? prodData : []);
+      setPromos(Array.isArray(prData) ? prData : []);
+      setTrainers(Array.isArray(trData) ? trData : []);
+    } catch (err) {
+      setPortalErr(err?.message || 'Ошибка загрузки кабинета клиента');
+    } finally {
+      setLoadingPortal(false);
     }
   };
 
   useEffect(() => {
-    if (session) {
+    if (session?.user?.id) {
       ensureAndLoadClientData(session);
     }
   }, [session?.user?.id]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
+    if (!supabase) {
+      setAuthErr('Supabase не настроен');
+      return;
+    }
     setAuthBusy(true);
     setAuthErr('');
     setAuthMsg('');
@@ -173,7 +196,7 @@ export default function ClientPortalView({
               phone: phone.trim(),
             });
           } else {
-            setAuthMsg('Регистрация отправлена. Если включено подтверждение по SMS, введите код.');
+            setAuthMsg('Регистрация отправлена. Проверьте SMS или войдите.');
           }
         } else {
           const { error } = await supabase.auth.signInWithPassword({
@@ -202,7 +225,7 @@ export default function ClientPortalView({
               phone: phone.trim(),
             });
           } else {
-            setAuthMsg('Аккаунт создан! Подтвердите почту по ссылке из письма и войдите.');
+            setAuthMsg('Аккаунт создан! Если включено подтверждение почты, проверьте письмо.');
           }
         } else {
           const { error } = await supabase.auth.signInWithPassword({
@@ -213,7 +236,7 @@ export default function ClientPortalView({
         }
       }
     } catch (err) {
-      setAuthErr(err.message || 'Ошибка входа или регистрации');
+      setAuthErr(err?.message || 'Ошибка входа или регистрации');
     } finally {
       setAuthBusy(false);
     }
@@ -230,7 +253,7 @@ export default function ClientPortalView({
   };
 
   const cartItems = useMemo(() => {
-    return products
+    return (products || [])
       .filter((p) => cart[p.id] > 0)
       .map((p) => ({
         ...p,
@@ -245,7 +268,7 @@ export default function ClientPortalView({
   );
 
   const handleCheckoutShop = async () => {
-    if (!cartItems.length || cartTotal <= 0) return;
+    if (!cartItems.length || cartTotal <= 0 || !supabase) return;
     setOrdering(true);
     try {
       const summaryText = cartItems.map((i) => `${i.title} ×${i.qty}`).join(', ');
@@ -262,14 +285,14 @@ export default function ClientPortalView({
           },
         ])
         .select()
-        .single();
+        .maybeSingle();
       if (error) throw error;
 
       setCart({});
       showToast(`Заказ оформлен на ${cartTotal.toLocaleString('ru-RU')} ₸`);
       await ensureAndLoadClientData(session);
 
-      if (onReceipt) {
+      if (createdPay && onReceipt) {
         onReceipt({
           ...createdPay,
           memberName: memberProfile?.full_name || 'Клиент',
@@ -278,7 +301,7 @@ export default function ClientPortalView({
         });
       }
     } catch (err) {
-      showToast(err.message || 'Ошибка оформления заказа');
+      showToast(err?.message || 'Ошибка оформления заказа');
     } finally {
       setOrdering(false);
     }
@@ -416,7 +439,7 @@ export default function ClientPortalView({
 
             {contactType === 'email' && authMode === 'register' && (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Телефон (для связи и привязки абонемента)</label>
+                <label className="block text-xs text-zinc-400 mb-1">Телефон</label>
                 <input
                   type="tel"
                   required
@@ -458,7 +481,7 @@ export default function ClientPortalView({
   }
 
   const currentMs = memberships[0] || null;
-  const partnerStories = promos.filter((p) => p.kind === 'partner');
+  const partnerStories = (promos || []).filter((p) => p.kind === 'partner');
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 sm:p-6 pb-24">
@@ -475,7 +498,7 @@ export default function ClientPortalView({
             {memberProfile?.full_name || 'Кабинет клиента'}
           </h1>
           <p className="text-xs text-zinc-400">
-            {memberProfile?.phone || session.user.email || 'Nomad Fitness'}
+            {memberProfile?.phone || session?.user?.email || 'Nomad Fitness'}
           </p>
         </div>
 
@@ -489,7 +512,7 @@ export default function ClientPortalView({
           </button>
           <button
             type="button"
-            onClick={() => supabase.auth.signOut()}
+            onClick={() => supabase?.auth?.signOut?.()}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -497,6 +520,13 @@ export default function ClientPortalView({
           </button>
         </div>
       </header>
+
+      {portalErr && (
+        <div className="max-w-4xl mx-auto mb-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{portalErr}</span>
+        </div>
+      )}
 
       <nav className="max-w-4xl mx-auto grid grid-cols-3 gap-2 mb-5">
         <button
@@ -540,6 +570,12 @@ export default function ClientPortalView({
       </nav>
 
       <main className="max-w-4xl mx-auto space-y-4">
+        {loadingPortal ? (
+          <div className="p-6 rounded-2xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
+            Загружаем данные кабинета...
+          </div>
+        ) : null}
+
         {activeTab === 'profile' && (
           <>
             <div className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-2">
@@ -551,7 +587,7 @@ export default function ClientPortalView({
                     Действует до: <strong>{currentMs.end_date}</strong> · Статус:{' '}
                     <strong>{currentMs.status}</strong>
                   </div>
-                  {currentMs.remaining_visits !== null && (
+                  {currentMs.remaining_visits !== null && currentMs.remaining_visits !== undefined && (
                     <div className="text-sm text-emerald-300">
                       Остаток визитов: <strong>{currentMs.remaining_visits}</strong>
                     </div>
@@ -577,11 +613,11 @@ export default function ClientPortalView({
                     <div>
                       <div className="font-semibold text-zinc-200">{p.notes || 'Оплата услуг клуба'}</div>
                       <div className="text-zinc-500">
-                        {new Date(p.paid_at).toLocaleDateString('ru-RU')}
+                        {p.paid_at ? new Date(p.paid_at).toLocaleDateString('ru-RU') : ''}
                       </div>
                     </div>
                     <div className="font-bold text-yellow-400">
-                      {Number(p.amount).toLocaleString('ru-RU')} ₸
+                      {Number(p.amount || 0).toLocaleString('ru-RU')} ₸
                     </div>
                   </div>
                 ))
