@@ -9,6 +9,9 @@ import {
   Clock,
   CreditCard,
   StickyNote,
+  RotateCcw,
+  Receipt,
+  MessageCircle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -23,17 +26,20 @@ export default function MemberCardModal({
   member,
   membership,
   statusMeta,
+  tariffs = [],
+  isAdmin = false,
   onClose,
   onRefresh,
   onToast,
   onError,
+  onReceipt,
 }) {
   const [visits, setVisits] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [freezes, setFreezes] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  // Продление
   const [isRenewOpen, setIsRenewOpen] = useState(false);
   const [renewPlan, setRenewPlan] = useState('Безлимит 1 мес');
   const [renewDays, setRenewDays] = useState(30);
@@ -41,54 +47,62 @@ export default function MemberCardModal({
   const [renewPrice, setRenewPrice] = useState('15000');
   const [renewMethod, setRenewMethod] = useState('kaspi');
 
-  // Редактирование и заметки
+  const [isRefundOpen, setIsRefundOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundMethod, setRefundMethod] = useState('kaspi');
+
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editNotes, setEditNotes] = useState('');
 
+  const loadHistory = async (memberId) => {
+    setLoadingHistory(true);
+    try {
+      const [{ data: vData }, { data: pData }, { data: fData }] = await Promise.all([
+        supabase
+          .from('visits')
+          .select('*')
+          .eq('member_id', memberId)
+          .order('visited_at', { ascending: false })
+          .limit(25),
+        supabase
+          .from('payments')
+          .select('*')
+          .eq('member_id', memberId)
+          .order('paid_at', { ascending: false })
+          .limit(25),
+        supabase
+          .from('membership_freezes')
+          .select('*')
+          .eq('member_id', memberId)
+          .order('created_at', { ascending: false })
+          .limit(15),
+      ]);
+      setVisits(vData || []);
+      setPayments(pData || []);
+      setFreezes(fData || []);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
   useEffect(() => {
     if (!member) return;
     setIsRenewOpen(false);
+    setIsRefundOpen(false);
     setIsEditOpen(false);
     setEditName(member.full_name || '');
     setEditPhone(member.phone || '');
     setEditNotes(member.notes || '');
-
-    let cancelled = false;
-    const loadHistory = async () => {
-      setLoadingHistory(true);
-      try {
-        const [{ data: vData }, { data: pData }] = await Promise.all([
-          supabase
-            .from('visits')
-            .select('*')
-            .eq('member_id', member.id)
-            .order('visited_at', { ascending: false })
-            .limit(25),
-          supabase
-            .from('payments')
-            .select('*')
-            .eq('member_id', member.id)
-            .order('paid_at', { ascending: false })
-            .limit(25),
-        ]);
-        if (!cancelled) {
-          setVisits(vData || []);
-          setPayments(pData || []);
-        }
-      } finally {
-        if (!cancelled) setLoadingHistory(false);
-      }
-    };
-
-    loadHistory();
-    return () => {
-      cancelled = true;
-    };
-  }, [member]);
+    setRefundAmount(String(membership?.price || '15000'));
+    loadHistory(member.id);
+  }, [member?.id]);
 
   if (!member) return null;
+
+  const usedFreezeDays = freezes.reduce((sum, f) => sum + Number(f.added_days || 0), 0);
+  const waPhone = String(member.phone || '').replace(/\D/g, '');
 
   const handleToggleFreeze = async () => {
     if (!membership) return;
@@ -119,6 +133,16 @@ export default function MemberCardModal({
           .eq('id', membership.id);
         if (uErr) throw uErr;
 
+        await supabase.from('membership_freezes').insert([
+          {
+            membership_id: membership.id,
+            member_id: member.id,
+            frozen_from: membership.frozen_at || todayStr,
+            unfrozen_at: todayStr,
+            added_days: frozenDays,
+          },
+        ]);
+
         onToast(`Разморожен (+${frozenDays} дн. к сроку)`);
       } else {
         const { error: uErr } = await supabase
@@ -134,6 +158,7 @@ export default function MemberCardModal({
       }
 
       await onRefresh();
+      await loadHistory(member.id);
     } catch (err) {
       onError(err.message || 'Ошибка изменения статуса заморозки');
     } finally {
@@ -157,6 +182,7 @@ export default function MemberCardModal({
 
       const newEnd = new Date(baseDate);
       newEnd.setDate(newEnd.getDate() + Number(renewDays || 30));
+      const newEndStr = newEnd.toISOString().slice(0, 10);
 
       const totalV = renewVisits ? Number(renewVisits) : null;
       const numericPrice = Number(renewPrice || 0);
@@ -170,7 +196,7 @@ export default function MemberCardModal({
             total_visits: totalV,
             remaining_visits: totalV,
             start_date: today.toISOString().slice(0, 10),
-            end_date: newEnd.toISOString().slice(0, 10),
+            end_date: newEndStr,
             status: 'active',
             price: numericPrice,
           },
@@ -179,24 +205,131 @@ export default function MemberCardModal({
         .single();
       if (msErr) throw msErr;
 
+      let createdPayment = null;
       if (numericPrice > 0) {
-        const { error: pErr } = await supabase.from('payments').insert([
-          {
-            member_id: member.id,
-            membership_id: createdMs.id,
-            amount: numericPrice,
-            method: renewMethod,
-          },
-        ]);
+        const { data: pData, error: pErr } = await supabase
+          .from('payments')
+          .insert([
+            {
+              member_id: member.id,
+              membership_id: createdMs.id,
+              amount: numericPrice,
+              method: renewMethod,
+              entry_type: 'payment',
+            },
+          ])
+          .select()
+          .single();
         if (pErr) throw pErr;
+        createdPayment = pData;
       }
 
       setIsRenewOpen(false);
       setRenewVisits('');
       onToast('Абонемент продлён');
       await onRefresh();
+      await loadHistory(member.id);
+
+      if (createdPayment && onReceipt) {
+        onReceipt({
+          ...createdPayment,
+          memberName: member.full_name,
+          phone: member.phone,
+          planName: createdMs.plan_name,
+          endDate: newEndStr,
+        });
+      }
     } catch (err) {
       onError(err.message || 'Ошибка при продлении');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefund = async (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const amt = Math.abs(Number(refundAmount || 0));
+    if (!amt) return;
+
+    setBusy(true);
+    onError('');
+    try {
+      const { data: rData, error: rErr } = await supabase
+        .from('payments')
+        .insert([
+          {
+            member_id: member.id,
+            membership_id: membership?.id || null,
+            amount: -amt,
+            method: refundMethod,
+            entry_type: 'refund',
+          },
+        ])
+        .select()
+        .single();
+      if (rErr) throw rErr;
+
+      setIsRefundOpen(false);
+      onToast(`Возврат ${amt.toLocaleString('ru-RU')} ₸ зафиксирован`);
+      await onRefresh();
+      await loadHistory(member.id);
+
+      if (onReceipt) {
+        onReceipt({
+          ...rData,
+          memberName: member.full_name,
+          phone: member.phone,
+          planName: membership?.plan_name,
+        });
+      }
+    } catch (err) {
+      onError(err.message || 'Ошибка при оформлении возврата');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUndoVisit = async (visit) => {
+    setBusy(true);
+    onError('');
+    try {
+      const { error: dErr } = await supabase.from('visits').delete().eq('id', visit.id);
+      if (dErr) throw dErr;
+
+      if (visit.membership_id && membership && membership.id === visit.membership_id && membership.remaining_visits !== null) {
+        await supabase
+          .from('memberships')
+          .update({
+            remaining_visits: Number(membership.remaining_visits) + 1,
+            status: membership.status === 'expired' ? 'active' : membership.status,
+          })
+          .eq('id', membership.id);
+      }
+
+      onToast('Визит отменён');
+      await onRefresh();
+      await loadHistory(member.id);
+    } catch (err) {
+      onError(err.message || 'Не удалось отменить визит');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePayment = async (paymentId) => {
+    if (!isAdmin) return;
+    setBusy(true);
+    onError('');
+    try {
+      const { error: dErr } = await supabase.from('payments').delete().eq('id', paymentId);
+      if (dErr) throw dErr;
+
+      onToast('Операция удалена из кассы');
+      await onRefresh();
+      await loadHistory(member.id);
+    } catch (err) {
+      onError(err.message || 'Не удалось удалить операцию');
     } finally {
       setBusy(false);
     }
@@ -229,6 +362,7 @@ export default function MemberCardModal({
   };
 
   const handleDelete = async () => {
+    if (!isAdmin) return;
     if (!window.confirm(`Удалить клиента «${member.full_name}» и всю его историю?`)) return;
     setBusy(true);
     try {
@@ -256,7 +390,20 @@ export default function MemberCardModal({
                 {statusMeta.label}
               </span>
             </div>
-            <p className="text-xs text-zinc-400 mt-1">{member.phone}</p>
+            <div className="flex items-center gap-3 mt-1">
+              <span className="text-xs text-zinc-400">{member.phone}</span>
+              {waPhone && (
+                <a
+                  href={`https://wa.me/${waPhone}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:underline"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+              )}
+            </div>
             {member.notes && (
               <p className="text-xs text-yellow-300/90 mt-1.5 flex items-center gap-1.5">
                 <StickyNote className="w-3.5 h-3.5 shrink-0" />
@@ -290,9 +437,13 @@ export default function MemberCardModal({
                 </span>
               </div>
             )}
+            <div className="flex justify-between">
+              <span className="text-zinc-400">Использовано заморозки:</span>
+              <span className="text-sky-300">{usedFreezeDays} дн.</span>
+            </div>
             {membership.status === 'frozen' && membership.frozen_at && (
               <div className="flex justify-between text-sky-400">
-                <span>Заморожен с:</span>
+                <span>На паузе с:</span>
                 <span>{membership.frozen_at}</span>
               </div>
             )}
@@ -304,6 +455,7 @@ export default function MemberCardModal({
           <button
             onClick={() => {
               setIsRenewOpen(!isRenewOpen);
+              setIsRefundOpen(false);
               setIsEditOpen(false);
             }}
             className="flex items-center justify-center gap-2 bg-yellow-400 hover:bg-yellow-300 text-zinc-950 font-semibold py-2.5 px-3 rounded-xl text-xs transition"
@@ -336,6 +488,7 @@ export default function MemberCardModal({
             onClick={() => {
               setIsEditOpen(!isEditOpen);
               setIsRenewOpen(false);
+              setIsRefundOpen(false);
             }}
             className="flex items-center justify-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-2.5 px-3 rounded-xl text-xs transition"
           >
@@ -343,14 +496,33 @@ export default function MemberCardModal({
             <span>Профиль / Заметки</span>
           </button>
 
-          <button
-            disabled={busy}
-            onClick={handleDelete}
-            className="flex items-center justify-center gap-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 py-2.5 px-3 rounded-xl text-xs transition"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>Удалить клиента</span>
-          </button>
+          {isAdmin ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  setIsRefundOpen(!isRefundOpen);
+                  setIsRenewOpen(false);
+                  setIsEditOpen(false);
+                }}
+                className="flex items-center justify-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 py-2.5 px-2 rounded-xl text-xs transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Возврат</span>
+              </button>
+              <button
+                disabled={busy}
+                onClick={handleDelete}
+                title="Удалить клиента"
+                className="flex items-center justify-center bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 py-2.5 px-2 rounded-xl text-xs transition"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-center text-[11px] text-zinc-500 bg-zinc-950 rounded-xl border border-zinc-800 px-2">
+              Роль: сотрудник
+            </div>
+          )}
         </div>
 
         {/* Форма продления */}
@@ -360,6 +532,25 @@ export default function MemberCardModal({
             className="my-4 p-4 rounded-xl bg-zinc-950 border border-yellow-400/40 space-y-3"
           >
             <div className="text-xs font-bold text-yellow-400">Продление абонемента</div>
+            {tariffs.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {tariffs.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setRenewPlan(t.plan_name);
+                      setRenewDays(t.days_count);
+                      setRenewVisits(t.visits_limit ? String(t.visits_limit) : '');
+                      setRenewPrice(String(t.price ?? 0));
+                    }}
+                    className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300"
+                  >
+                    {t.title} · {Number(t.price || 0).toLocaleString('ru-RU')}₸
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] text-zinc-400 mb-1">Тариф</label>
@@ -422,6 +613,49 @@ export default function MemberCardModal({
           </form>
         )}
 
+        {/* Форма возврата */}
+        {isRefundOpen && isAdmin && (
+          <form
+            onSubmit={handleRefund}
+            className="my-4 p-4 rounded-xl bg-zinc-950 border border-amber-500/40 space-y-3"
+          >
+            <div className="text-xs font-bold text-amber-300">Возврат средств клиенту</div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1">Сумма возврата (₸)</label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  value={refundAmount}
+                  onChange={(e) => setRefundAmount(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-amber-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1">Способ возврата</label>
+                <select
+                  value={refundMethod}
+                  onChange={(e) => setRefundMethod(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-amber-400"
+                >
+                  <option value="kaspi">Kaspi QR / Перевод</option>
+                  <option value="cash">Наличные</option>
+                  <option value="card">Банковская карта</option>
+                  <option value="transfer">Перевод</option>
+                </select>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold py-2.5 rounded-lg text-xs"
+            >
+              {busy ? 'Проводим...' : 'Зафиксировать возврат'}
+            </button>
+          </form>
+        )}
+
         {/* Форма редактирования */}
         {isEditOpen && (
           <form
@@ -455,7 +689,6 @@ export default function MemberCardModal({
                 rows={2}
                 value={editNotes}
                 onChange={(e) => setEditNotes(e.target.value)}
-                placeholder="Например: Персоналки Вт/Чт/Сб, травма плеча..."
                 className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-yellow-400"
               />
             </div>
@@ -474,7 +707,7 @@ export default function MemberCardModal({
           <div>
             <h3 className="text-xs font-semibold text-zinc-300 mb-2 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Последние визиты ({visits.length})</span>
+              <span>Визиты ({visits.length})</span>
             </h3>
             {loadingHistory ? (
               <p className="text-xs text-zinc-500">Загрузка...</p>
@@ -485,14 +718,24 @@ export default function MemberCardModal({
                 {visits.map((v) => (
                   <div
                     key={v.id}
-                    className="text-[11px] text-zinc-300 bg-zinc-950 px-2.5 py-1.5 rounded-lg border border-zinc-800/80"
+                    className="text-[11px] text-zinc-300 bg-zinc-950 px-2.5 py-1.5 rounded-lg border border-zinc-800/80 flex items-center justify-between gap-1"
                   >
-                    {new Date(v.visited_at).toLocaleString('ru-RU', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    <span>
+                      {new Date(v.visited_at).toLocaleString('ru-RU', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <button
+                      disabled={busy}
+                      onClick={() => handleUndoVisit(v)}
+                      title="Отменить ошибочный визит"
+                      className="text-zinc-500 hover:text-rose-400"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -502,29 +745,54 @@ export default function MemberCardModal({
           <div>
             <h3 className="text-xs font-semibold text-zinc-300 mb-2 flex items-center gap-1.5">
               <CreditCard className="w-3.5 h-3.5 text-sky-400" />
-              <span>Оплаты ({payments.length})</span>
+              <span>Оплаты и возвраты ({payments.length})</span>
             </h3>
             {loadingHistory ? (
               <p className="text-xs text-zinc-500">Загрузка...</p>
             ) : payments.length === 0 ? (
-              <p className="text-xs text-zinc-500">Оплат пока нет</p>
+              <p className="text-xs text-zinc-500">Операций пока нет</p>
             ) : (
               <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {payments.map((p) => (
-                  <div
-                    key={p.id}
-                    className="text-[11px] text-zinc-300 bg-zinc-950 px-2.5 py-1.5 rounded-lg border border-zinc-800/80 flex justify-between"
-                  >
-                    <span>{Number(p.amount).toLocaleString('ru-RU')} ₸</span>
-                    <span className="text-zinc-400">
-                      {PAY_LABELS[p.method] || p.method} ·{' '}
-                      {new Date(p.paid_at).toLocaleDateString('ru-RU', {
-                        day: '2-digit',
-                        month: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                ))}
+                {payments.map((p) => {
+                  const isRef = p.entry_type === 'refund' || Number(p.amount) < 0;
+                  return (
+                    <div
+                      key={p.id}
+                      className="text-[11px] bg-zinc-950 px-2.5 py-1.5 rounded-lg border border-zinc-800/80 flex items-center justify-between gap-1.5"
+                    >
+                      <span className={isRef ? 'text-rose-400 font-semibold' : 'text-zinc-200 font-semibold'}>
+                        {Number(p.amount).toLocaleString('ru-RU')} ₸
+                      </span>
+                      <div className="flex items-center gap-1.5 text-zinc-400">
+                        <span>{PAY_LABELS[p.method] || p.method}</span>
+                        <button
+                          onClick={() =>
+                            onReceipt?.({
+                              ...p,
+                              memberName: member.full_name,
+                              phone: member.phone,
+                              planName: membership?.plan_name,
+                            })
+                          }
+                          title="Открыть чек"
+                          className="text-zinc-400 hover:text-yellow-400"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                        </button>
+                        {isAdmin && (
+                          <button
+                            disabled={busy}
+                            onClick={() => handleDeletePayment(p.id)}
+                            title="Удалить ошибочную запись"
+                            className="text-zinc-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
