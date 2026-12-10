@@ -14,23 +14,27 @@ import {
   Wallet,
   Upload,
   StickyNote,
+  Tag,
+  MessageCircle,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import AddMemberModal from './components/AddMemberModal';
 import MemberCardModal from './components/MemberCardModal';
 import ImportMembersModal from './components/ImportMembersModal';
 import CashReportModal from './components/CashReportModal';
+import TariffsModal from './components/TariffsModal';
+import ReceiptModal from './components/ReceiptModal';
 
 export default function App() {
-  // Авторизация
   const [session, setSession] = useState(null);
+  const [role, setRole] = useState('staff');
   const [authLoading, setAuthLoading] = useState(true);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginSubmitting, setLoginSubmitting] = useState(false);
 
-  // Данные CRM
   const [members, setMembers] = useState([]);
+  const [tariffs, setTariffs] = useState([]);
   const [todayVisits, setTodayVisits] = useState(0);
   const [todayRevenue, setTodayRevenue] = useState(0);
   const [monthTotal, setMonthTotal] = useState(0);
@@ -40,11 +44,14 @@ export default function App() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
-  // Модальные окна
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
+  const [isTariffsOpen, setIsTariffsOpen] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const [activeReceipt, setActiveReceipt] = useState(null);
+
+  const isAdmin = role === 'admin';
 
   const showToast = (msg) => {
     setToast(msg);
@@ -89,6 +96,7 @@ export default function App() {
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setMembers([]);
+    setRole('staff');
     setSelectedMemberId(null);
   };
 
@@ -99,6 +107,19 @@ export default function App() {
     setError('');
 
     try {
+      const { data: roleRow } = await supabase
+        .from('staff_roles')
+        .select('role')
+        .eq('user_id', session.user.id)
+        .maybeSingle();
+      setRole(roleRow?.role === 'admin' ? 'admin' : 'staff');
+
+      const { data: tariffsData } = await supabase
+        .from('tariffs')
+        .select('*')
+        .order('sort_order', { ascending: true });
+      setTariffs(tariffsData || []);
+
       const { data: membersData, error: membersErr } = await supabase
         .from('members')
         .select('*')
@@ -254,18 +275,26 @@ export default function App() {
     let expiring = 0;
     let frozen = 0;
     let expired = 0;
+    const followUp = [];
 
     members.forEach((m) => {
-      const meta = getMembershipMeta(getActiveMembership(m));
+      const ms = getActiveMembership(m);
+      const meta = getMembershipMeta(ms);
       if (meta.key === 'active') active += 1;
       else if (meta.key === 'expiring') {
         active += 1;
         expiring += 1;
+        followUp.push({ member: m, ms, meta });
       } else if (meta.key === 'frozen') frozen += 1;
-      else expired += 1;
+      else {
+        expired += 1;
+        if (ms && meta.daysLeft >= -7) {
+          followUp.push({ member: m, ms, meta });
+        }
+      }
     });
 
-    return { active, expiring, frozen, expired };
+    return { active, expiring, frozen, expired, followUp };
   }, [members]);
 
   const filteredMembers = useMemo(() => {
@@ -321,7 +350,7 @@ export default function App() {
 
           <form onSubmit={handleLogin} className="space-y-3.5">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Email администратора</label>
+              <label className="block text-xs text-zinc-400 mb-1">Email сотрудника</label>
               <input
                 type="email"
                 required
@@ -373,11 +402,21 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-lg sm:text-xl font-bold tracking-tight">NomadFiT CRM</h1>
-            <p className="text-xs text-zinc-400 hidden sm:block">{session.user.email}</p>
+            <p className="text-xs text-zinc-400 hidden sm:block">
+              {session.user.email} · {isAdmin ? 'Администратор' : 'Сотрудник'}
+            </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsTariffsOpen(true)}
+            title="Тарифы"
+            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition"
+          >
+            <Tag className="w-4 h-4 text-yellow-400" />
+          </button>
+
           <button
             onClick={() => setIsImportOpen(true)}
             title="Импорт базы"
@@ -436,8 +475,12 @@ export default function App() {
           className="p-4 rounded-2xl bg-zinc-900 hover:border-yellow-400/50 border border-zinc-800 cursor-pointer transition"
         >
           <Wallet className="w-5 h-5 text-amber-400 mb-2" />
-          <div className="text-2xl font-bold">{monthTotal.toLocaleString('ru-RU')} ₸</div>
-          <div className="text-xs text-yellow-400/90">За месяц · Открыть отчёт →</div>
+          <div className="text-2xl font-bold">
+            {isAdmin ? `${monthTotal.toLocaleString('ru-RU')} ₸` : 'Скрыто'}
+          </div>
+          <div className="text-xs text-yellow-400/90">
+            {isAdmin ? 'За месяц · Отчёт →' : 'Отчёт по смене →'}
+          </div>
         </div>
       </section>
 
@@ -451,6 +494,44 @@ export default function App() {
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {/* Блок напоминаний о продлении */}
+      {stats.followUp.length > 0 && (
+        <section className="max-w-5xl mx-auto mb-5 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/25">
+          <div className="text-xs font-bold text-amber-300 mb-2.5">
+            Напомнить о продлении ({stats.followUp.length})
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {stats.followUp.map(({ member, ms, meta }) => {
+              const wa = String(member.phone || '').replace(/\D/g, '');
+              return (
+                <div
+                  key={member.id}
+                  onClick={() => setSelectedMemberId(member.id)}
+                  className="shrink-0 p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-amber-400/50 cursor-pointer min-w-[200px]"
+                >
+                  <div className="text-xs font-semibold text-zinc-100 truncate">{member.full_name}</div>
+                  <div className="text-[11px] text-amber-300 mt-0.5">
+                    {meta.label} · до {ms?.end_date}
+                  </div>
+                  {wa && (
+                    <a
+                      href={`https://wa.me/${wa}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-[11px] text-emerald-400 mt-1.5 hover:underline"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>Написать в WhatsApp</span>
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Поиск и фильтры */}
@@ -555,15 +636,18 @@ export default function App() {
         )}
       </main>
 
-      {/* Модальные модули */}
+      {/* Модальные окна */}
       <AddMemberModal
         isOpen={isAddOpen}
         onClose={() => setIsAddOpen(false)}
+        tariffs={tariffs}
+        existingMembers={members}
         onSuccess={async (msg) => {
           showToast(msg);
           await loadData();
         }}
         onError={setError}
+        onReceipt={setActiveReceipt}
       />
 
       <MemberCardModal
@@ -572,10 +656,13 @@ export default function App() {
         statusMeta={
           selectedMember ? getMembershipMeta(getActiveMembership(selectedMember)) : null
         }
+        tariffs={tariffs}
+        isAdmin={isAdmin}
         onClose={() => setSelectedMemberId(null)}
         onRefresh={loadData}
         onToast={showToast}
         onError={setError}
+        onReceipt={setActiveReceipt}
       />
 
       <ImportMembersModal
@@ -593,6 +680,20 @@ export default function App() {
         isOpen={isReportOpen}
         onClose={() => setIsReportOpen(false)}
         members={members}
+        onReceipt={setActiveReceipt}
+      />
+
+      <TariffsModal
+        isOpen={isTariffsOpen}
+        onClose={() => setIsTariffsOpen(false)}
+        isAdmin={isAdmin}
+        onChanged={loadData}
+        onError={setError}
+      />
+
+      <ReceiptModal
+        receipt={activeReceipt}
+        onClose={() => setActiveReceipt(null)}
       />
     </div>
   );
