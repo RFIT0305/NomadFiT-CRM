@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Download, Wallet, CalendarCheck } from 'lucide-react';
+import { X, Download, Wallet, CalendarCheck, Receipt } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const PAY_LABELS = {
@@ -9,8 +9,8 @@ const PAY_LABELS = {
   transfer: 'Перевод',
 };
 
-export default function CashReportModal({ isOpen, onClose, members }) {
-  const [period, setPeriod] = useState('month'); // today | week | month | all
+export default function CashReportModal({ isOpen, onClose, members, onReceipt }) {
+  const [period, setPeriod] = useState('month');
   const [payments, setPayments] = useState([]);
   const [visitsCount, setVisitsCount] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -55,8 +55,11 @@ export default function CashReportModal({ isOpen, onClose, members }) {
 
   if (!isOpen) return null;
 
-  const memberMap = Object.fromEntries((members || []).map((m) => [m.id, m.full_name]));
-  const totalAmount = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const memberMap = Object.fromEntries((members || []).map((m) => [m.id, m]));
+  const netAmount = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const refundsAmount = payments
+    .filter((p) => p.entry_type === 'refund' || Number(p.amount) < 0)
+    .reduce((sum, p) => sum + Math.abs(Number(p.amount || 0)), 0);
 
   const byMethod = payments.reduce((acc, p) => {
     const key = p.method || 'other';
@@ -65,13 +68,14 @@ export default function CashReportModal({ isOpen, onClose, members }) {
   }, {});
 
   const handleExportCsv = () => {
-    const header = 'Дата;Клиент;Сумма;Способ оплаты\n';
+    const header = 'Дата;Клиент;Тип;Сумма;Способ оплаты\n';
     const rows = payments
       .map((p) => {
         const dt = new Date(p.paid_at).toLocaleString('ru-RU');
-        const name = memberMap[p.member_id] || 'Клиент';
+        const name = memberMap[p.member_id]?.full_name || 'Клиент';
+        const typeLabel = p.entry_type === 'refund' || Number(p.amount) < 0 ? 'Возврат' : 'Оплата';
         const method = PAY_LABELS[p.method] || p.method;
-        return `${dt};${name};${p.amount};${method}`;
+        return `${dt};${name};${typeLabel};${p.amount};${method}`;
       })
       .join('\n');
 
@@ -97,7 +101,6 @@ export default function CashReportModal({ isOpen, onClose, members }) {
           </button>
         </div>
 
-        {/* Переключатель периода */}
         <div className="grid grid-cols-4 gap-1.5 mb-4">
           {[
             { id: 'today', label: 'Сегодня' },
@@ -119,13 +122,17 @@ export default function CashReportModal({ isOpen, onClose, members }) {
           ))}
         </div>
 
-        {/* Итоговые цифры */}
         <div className="grid grid-cols-2 gap-3 mb-4">
           <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
-            <div className="text-xs text-zinc-400 mb-1">Выручка за период</div>
+            <div className="text-xs text-zinc-400 mb-1">Чистая выручка</div>
             <div className="text-xl font-bold text-yellow-400">
-              {totalAmount.toLocaleString('ru-RU')} ₸
+              {netAmount.toLocaleString('ru-RU')} ₸
             </div>
+            {refundsAmount > 0 && (
+              <div className="text-[11px] text-rose-400 mt-0.5">
+                Возвраты: -{refundsAmount.toLocaleString('ru-RU')} ₸
+              </div>
+            )}
           </div>
           <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
             <div className="text-xs text-zinc-400 mb-1 flex items-center gap-1">
@@ -136,22 +143,20 @@ export default function CashReportModal({ isOpen, onClose, members }) {
           </div>
         </div>
 
-        {/* Разбивка по методам оплаты */}
         <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 mb-4 space-y-2">
-          <div className="text-xs font-semibold text-zinc-300">По способам оплаты:</div>
+          <div className="text-xs font-semibold text-zinc-300">По способам оплаты (итого):</div>
           {Object.keys(byMethod).length === 0 ? (
             <div className="text-xs text-zinc-500">Оплат за выбранный период нет</div>
           ) : (
             Object.entries(byMethod).map(([method, sum]) => (
               <div key={method} className="flex justify-between text-xs">
                 <span className="text-zinc-400">{PAY_LABELS[method] || method}</span>
-                <span className="font-semibold text-zinc-100">{sum.toLocaleString('ru-RU')} ₸</span>
+                <span className="font-semibold text-zinc-100">{Number(sum).toLocaleString('ru-RU')} ₸</span>
               </div>
             ))
           )}
         </div>
 
-        {/* Список последних транзакций */}
         <div className="mb-4">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-zinc-300">
@@ -174,30 +179,48 @@ export default function CashReportModal({ isOpen, onClose, members }) {
             <div className="text-xs text-zinc-500 py-4 text-center">Транзакций нет</div>
           ) : (
             <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-              {payments.map((p) => (
-                <div
-                  key={p.id}
-                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <div className="font-medium text-zinc-200">
-                      {memberMap[p.member_id] || 'Клиент'}
+              {payments.map((p) => {
+                const m = memberMap[p.member_id];
+                const isRef = p.entry_type === 'refund' || Number(p.amount) < 0;
+                return (
+                  <div
+                    key={p.id}
+                    className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-medium text-zinc-200">{m?.full_name || 'Клиент'}</div>
+                      <div className="text-[11px] text-zinc-500">
+                        {new Date(p.paid_at).toLocaleString('ru-RU', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}{' '}
+                        · {PAY_LABELS[p.method] || p.method}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-zinc-500">
-                      {new Date(p.paid_at).toLocaleString('ru-RU', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}{' '}
-                      · {PAY_LABELS[p.method] || p.method}
+                    <div className="flex items-center gap-2">
+                      <span className={`font-bold ${isRef ? 'text-rose-400' : 'text-zinc-100'}`}>
+                        {Number(p.amount) > 0 ? '+' : ''}
+                        {Number(p.amount).toLocaleString('ru-RU')} ₸
+                      </span>
+                      <button
+                        onClick={() =>
+                          onReceipt?.({
+                            ...p,
+                            memberName: m?.full_name || 'Клиент',
+                            phone: m?.phone,
+                          })
+                        }
+                        title="Чек"
+                        className="text-zinc-400 hover:text-yellow-400"
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <div className="font-bold text-zinc-100">
-                    +{Number(p.amount).toLocaleString('ru-RU')} ₸
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
