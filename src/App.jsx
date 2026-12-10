@@ -37,6 +37,12 @@ export default function App() {
     setTimeout(() => setToast(''), 3000);
   };
 
+  const formatError = (step, err) => {
+    const rawUrl = import.meta.env.VITE_SUPABASE_URL || 'НЕ ЗАДАН';
+    const msg = err?.message || String(err);
+    return `[${step}] ${msg} (URL: ${rawUrl})`;
+  };
+
   const loadData = async () => {
     if (!isSupabaseConfigured || !supabase) {
       setLoading(false);
@@ -49,10 +55,21 @@ export default function App() {
     try {
       const { data: membersData, error: membersErr } = await supabase
         .from('members')
-        .select('*, memberships(*)')
+        .select('*')
         .order('created_at', { ascending: false });
 
-      if (membersErr) throw membersErr;
+      if (membersErr) throw { step: 'members', err: membersErr };
+
+      const { data: msData, error: msErr } = await supabase
+        .from('memberships')
+        .select('*');
+
+      if (msErr) throw { step: 'memberships', err: msErr };
+
+      const mergedMembers = (membersData || []).map((m) => ({
+        ...m,
+        memberships: (msData || []).filter((ms) => ms.member_id === m.id),
+      }));
 
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
@@ -62,22 +79,26 @@ export default function App() {
         .select('*', { count: 'exact', head: true })
         .gte('visited_at', startOfDay.toISOString());
 
-      if (visitsErr) throw visitsErr;
+      if (visitsErr) throw { step: 'visits', err: visitsErr };
 
       const { data: paymentsData, error: payErr } = await supabase
         .from('payments')
         .select('amount')
         .gte('paid_at', startOfDay.toISOString());
 
-      if (payErr) throw payErr;
+      if (payErr) throw { step: 'payments', err: payErr };
 
       const rev = (paymentsData || []).reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-      setMembers(membersData || []);
+      setMembers(mergedMembers);
       setTodayVisits(visitsCount || 0);
       setTodayRevenue(rev);
-    } catch (err) {
-      setError(err.message || 'Ошибка загрузки данных из Supabase');
+    } catch (caught) {
+      if (caught?.step) {
+        setError(formatError(caught.step, caught.err));
+      } else {
+        setError(formatError('loadData', caught));
+      }
     } finally {
       setLoading(false);
     }
@@ -125,7 +146,7 @@ export default function App() {
         .select()
         .single();
 
-      if (mErr) throw mErr;
+      if (mErr) throw { step: 'insert_member', err: mErr };
 
       const startDate = new Date();
       const endDate = new Date();
@@ -151,7 +172,7 @@ export default function App() {
         .select()
         .single();
 
-      if (msErr) throw msErr;
+      if (msErr) throw { step: 'insert_membership', err: msErr };
 
       if (numericPrice > 0) {
         const { error: pErr } = await supabase.from('payments').insert([
@@ -162,7 +183,7 @@ export default function App() {
             method: payMethod,
           },
         ]);
-        if (pErr) throw pErr;
+        if (pErr) throw { step: 'insert_payment', err: pErr };
       }
 
       setFullName('');
@@ -171,8 +192,12 @@ export default function App() {
       setIsAddOpen(false);
       showToast(`Клиент ${newMember.full_name} добавлен`);
       await loadData();
-    } catch (err) {
-      setError(err.message || 'Не удалось сохранить клиента');
+    } catch (caught) {
+      if (caught?.step) {
+        setError(formatError(caught.step, caught.err));
+      } else {
+        setError(formatError('saveMember', caught));
+      }
     } finally {
       setSaving(false);
     }
@@ -188,23 +213,28 @@ export default function App() {
           membership_id: ms ? ms.id : null,
         },
       ]);
-      if (vErr) throw vErr;
+      if (vErr) throw { step: 'insert_visit', err: vErr };
 
       if (ms && ms.remaining_visits !== null && ms.remaining_visits > 0) {
         const nextRemaining = ms.remaining_visits - 1;
-        await supabase
+        const { error: uErr } = await supabase
           .from('memberships')
           .update({
             remaining_visits: nextRemaining,
             status: nextRemaining === 0 ? 'expired' : ms.status,
           })
           .eq('id', ms.id);
+        if (uErr) throw { step: 'update_membership', err: uErr };
       }
 
       showToast(`Визит отмечен: ${member.full_name}`);
       await loadData();
-    } catch (err) {
-      setError(err.message || 'Ошибка при отметке визита');
+    } catch (caught) {
+      if (caught?.step) {
+        setError(formatError(caught.step, caught.err));
+      } else {
+        setError(formatError('checkIn', caught));
+      }
     }
   };
 
@@ -275,8 +305,8 @@ export default function App() {
       </section>
 
       {error && (
-        <div className="max-w-5xl mx-auto mb-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-center gap-2">
-          <AlertCircle className="w-5 h-5 shrink-0" />
+        <div className="max-w-5xl mx-auto mb-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2 break-all">
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>
       )}
