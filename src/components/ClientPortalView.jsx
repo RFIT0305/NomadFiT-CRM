@@ -17,7 +17,9 @@ export default function ClientPortalView({
   onSwitchToStaff,
   onReceipt,
 }) {
-  const [authMode, setAuthMode] = useState('login'); // login | register
+  // По умолчанию открываем вкладку регистрации на экране логина/пароля,
+  // чтобы новый клиент мог сразу зарегистрироваться сам или переключиться на «Вход»
+  const [authMode, setAuthMode] = useState('register'); // register | login
   const [contactType, setContactType] = useState('email'); // email | phone
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -44,25 +46,45 @@ export default function ClientPortalView({
     setTimeout(() => setToast(''), 3000);
   };
 
-  const loadClientData = async (currentSession) => {
+  const ensureAndLoadClientData = async (currentSession, fallbackMeta = {}) => {
     if (!currentSession || !supabase) return;
     try {
-      const userEmail = currentSession.user.email || '';
-      const userPhone = currentSession.user.phone || '';
-
-      const { data: linkedId } = await supabase.rpc('link_member_by_contact', {
-        p_email: userEmail,
-        p_phone: userPhone,
-      });
+      const userEmail = currentSession.user.email || fallbackMeta.email || '';
+      const userPhone =
+        currentSession.user.phone ||
+        currentSession.user.user_metadata?.phone ||
+        fallbackMeta.phone ||
+        '';
+      const userName =
+        currentSession.user.user_metadata?.full_name ||
+        fallbackMeta.fullName ||
+        (userEmail ? userEmail.split('@')[0] : 'Клиент клуба');
 
       let mRow = null;
-      if (linkedId) {
-        const { data } = await supabase
+      try {
+        const { data: linkedId } = await supabase.rpc('link_member_by_contact', {
+          p_email: userEmail,
+          p_phone: userPhone,
+        });
+        if (linkedId) {
+          const { data } = await supabase
+            .from('members')
+            .select('*')
+            .eq('id', linkedId)
+            .maybeSingle();
+          mRow = data || null;
+        }
+      } catch {
+        // Если RPC ещё не создан, пробуем найти или создать напрямую
+      }
+
+      if (!mRow) {
+        const { data: existingByAuth } = await supabase
           .from('members')
           .select('*')
-          .eq('id', linkedId)
+          .eq('auth_user_id', currentSession.user.id)
           .maybeSingle();
-        mRow = data || null;
+        mRow = existingByAuth || null;
       }
 
       if (!mRow) {
@@ -70,11 +92,8 @@ export default function ClientPortalView({
           .from('members')
           .insert([
             {
-              full_name:
-                currentSession.user.user_metadata?.full_name ||
-                userEmail.split('@')[0] ||
-                'Клиент клуба',
-              phone: currentSession.user.user_metadata?.phone || userPhone || '',
+              full_name: userName,
+              phone: userPhone,
               email: userEmail,
               auth_user_id: currentSession.user.id,
             },
@@ -86,27 +105,32 @@ export default function ClientPortalView({
 
       setMemberProfile(mRow);
 
-      const [{ data: msData }, { data: payData }, { data: prodData }, { data: prData }, { data: trData }] =
-        await Promise.all([
-          mRow
-            ? supabase
-                .from('memberships')
-                .select('*')
-                .eq('member_id', mRow.id)
-                .order('created_at', { ascending: false })
-            : Promise.resolve({ data: [] }),
-          mRow
-            ? supabase
-                .from('payments')
-                .select('*')
-                .eq('member_id', mRow.id)
-                .order('paid_at', { ascending: false })
-                .limit(20)
-            : Promise.resolve({ data: [] }),
-          supabase.from('shop_products').select('*').eq('in_stock', true).order('created_at'),
-          supabase.from('promo_offers').select('*').eq('is_active', true).order('created_at', { ascending: false }),
-          supabase.from('trainers').select('*').eq('is_active', true).order('created_at', { ascending: false }),
-        ]);
+      const [
+        { data: msData },
+        { data: payData },
+        { data: prodData },
+        { data: prData },
+        { data: trData },
+      ] = await Promise.all([
+        mRow
+          ? supabase
+              .from('memberships')
+              .select('*')
+              .eq('member_id', mRow.id)
+              .order('created_at', { ascending: false })
+          : Promise.resolve({ data: [] }),
+        mRow
+          ? supabase
+              .from('payments')
+              .select('*')
+              .eq('member_id', mRow.id)
+              .order('paid_at', { ascending: false })
+              .limit(20)
+          : Promise.resolve({ data: [] }),
+        supabase.from('shop_products').select('*').eq('in_stock', true).order('created_at'),
+        supabase.from('promo_offers').select('*').eq('is_active', true).order('created_at', { ascending: false }),
+        supabase.from('trainers').select('*').eq('is_active', true).order('created_at', { ascending: false }),
+      ]);
 
       setMemberships(msData || []);
       setPayments(payData || []);
@@ -120,7 +144,7 @@ export default function ClientPortalView({
 
   useEffect(() => {
     if (session) {
-      loadClientData(session);
+      ensureAndLoadClientData(session);
     }
   }, [session?.user?.id]);
 
@@ -132,13 +156,25 @@ export default function ClientPortalView({
     try {
       if (contactType === 'phone') {
         if (authMode === 'register') {
-          const { error } = await supabase.auth.signUp({
+          const { data, error } = await supabase.auth.signUp({
             phone: phone.trim(),
             password,
-            options: { data: { full_name: fullName.trim(), phone: phone.trim() } },
+            options: {
+              data: {
+                full_name: fullName.trim() || 'Новый клиент',
+                phone: phone.trim(),
+              },
+            },
           });
           if (error) throw error;
-          setAuthMsg('Регистрация по телефону выполнена. Если требуется код, проверьте SMS.');
+          if (data?.session) {
+            await ensureAndLoadClientData(data.session, {
+              fullName: fullName.trim(),
+              phone: phone.trim(),
+            });
+          } else {
+            setAuthMsg('Регистрация отправлена. Если включено подтверждение по SMS, введите код.');
+          }
         } else {
           const { error } = await supabase.auth.signInWithPassword({
             phone: phone.trim(),
@@ -148,13 +184,26 @@ export default function ClientPortalView({
         }
       } else {
         if (authMode === 'register') {
-          const { error } = await supabase.auth.signUp({
+          const { data, error } = await supabase.auth.signUp({
             email: email.trim(),
             password,
-            options: { data: { full_name: fullName.trim(), phone: phone.trim() } },
+            options: {
+              data: {
+                full_name: fullName.trim() || email.trim().split('@')[0],
+                phone: phone.trim(),
+              },
+            },
           });
           if (error) throw error;
-          setAuthMsg('Аккаунт создан! Если включено подтверждение почты, проверьте входящие.');
+          if (data?.session) {
+            await ensureAndLoadClientData(data.session, {
+              fullName: fullName.trim(),
+              email: email.trim(),
+              phone: phone.trim(),
+            });
+          } else {
+            setAuthMsg('Аккаунт создан! Подтвердите почту по ссылке из письма и войдите.');
+          }
         } else {
           const { error } = await supabase.auth.signInWithPassword({
             email: email.trim(),
@@ -218,7 +267,7 @@ export default function ClientPortalView({
 
       setCart({});
       showToast(`Заказ оформлен на ${cartTotal.toLocaleString('ru-RU')} ₸`);
-      await loadClientData(session);
+      await ensureAndLoadClientData(session);
 
       if (onReceipt) {
         onReceipt({
@@ -242,7 +291,9 @@ export default function ClientPortalView({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h1 className="text-xl font-bold">Кабинет клиента NomadFiT</h1>
-              <p className="text-xs text-zinc-400">Абонемент, магазин, акции и тренеры</p>
+              <p className="text-xs text-zinc-400">
+                Самостоятельная регистрация и вход по логину и паролю
+              </p>
             </div>
             <button
               type="button"
@@ -256,25 +307,33 @@ export default function ClientPortalView({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setAuthMode('login')}
-              className={`py-2 rounded-xl text-xs font-bold border ${
-                authMode === 'login'
-                  ? 'bg-yellow-400 text-zinc-950 border-yellow-400'
-                  : 'bg-zinc-950 text-zinc-300 border-zinc-800'
-              }`}
-            >
-              Вход
-            </button>
-            <button
-              type="button"
-              onClick={() => setAuthMode('register')}
-              className={`py-2 rounded-xl text-xs font-bold border ${
+              onClick={() => {
+                setAuthMode('register');
+                setAuthErr('');
+                setAuthMsg('');
+              }}
+              className={`py-2.5 rounded-xl text-xs font-bold border ${
                 authMode === 'register'
                   ? 'bg-yellow-400 text-zinc-950 border-yellow-400'
                   : 'bg-zinc-950 text-zinc-300 border-zinc-800'
               }`}
             >
               Регистрация
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setAuthErr('');
+                setAuthMsg('');
+              }}
+              className={`py-2.5 rounded-xl text-xs font-bold border ${
+                authMode === 'login'
+                  ? 'bg-yellow-400 text-zinc-950 border-yellow-400'
+                  : 'bg-zinc-950 text-zinc-300 border-zinc-800'
+              }`}
+            >
+              Вход
             </button>
           </div>
 
@@ -317,13 +376,13 @@ export default function ClientPortalView({
           <form onSubmit={handleAuthSubmit} className="space-y-3">
             {authMode === 'register' && (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Ваше имя</label>
+                <label className="block text-xs text-zinc-400 mb-1">Ваше имя и фамилия</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Имя Фамилия"
+                  placeholder="Например: Алексей Смирнов"
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
@@ -331,7 +390,7 @@ export default function ClientPortalView({
 
             {contactType === 'email' ? (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Электронная почта</label>
+                <label className="block text-xs text-zinc-400 mb-1">Логин (Email)</label>
                 <input
                   type="email"
                   required
@@ -357,9 +416,10 @@ export default function ClientPortalView({
 
             {contactType === 'email' && authMode === 'register' && (
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Номер телефона (для связи с клубом)</label>
+                <label className="block text-xs text-zinc-400 mb-1">Телефон (для связи и привязки абонемента)</label>
                 <input
                   type="tel"
+                  required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+7 777 000 00 00"
@@ -388,7 +448,7 @@ export default function ClientPortalView({
               {authBusy
                 ? 'Подождите...'
                 : authMode === 'register'
-                ? 'Зарегистрироваться'
+                ? 'Зарегистрироваться в клубе'
                 : 'Войти в кабинет'}
             </button>
           </form>
@@ -438,7 +498,6 @@ export default function ClientPortalView({
         </div>
       </header>
 
-      {/* Навигация клиента */}
       <nav className="max-w-4xl mx-auto grid grid-cols-3 gap-2 mb-5">
         <button
           type="button"
@@ -499,7 +558,9 @@ export default function ClientPortalView({
                   )}
                 </>
               ) : (
-                <div className="text-sm text-zinc-400">Активный абонемент не оформлен</div>
+                <div className="text-sm text-zinc-400">
+                  Активный абонемент пока не оформлен — обратитесь на ресепшен или оформите доп. услуги в магазине.
+                </div>
               )}
             </div>
 
