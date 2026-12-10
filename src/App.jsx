@@ -18,6 +18,8 @@ import {
   MessageCircle,
   Repeat,
   ShoppingBag,
+  Sparkles,
+  Dumbbell,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import AddMemberModal from './components/AddMemberModal';
@@ -28,6 +30,7 @@ import TariffsModal from './components/TariffsModal';
 import ReceiptModal from './components/ReceiptModal';
 import SubscriptionsModal from './components/SubscriptionsModal';
 import QuickSaleModal from './components/QuickSaleModal';
+import PromosAndTrainersModal from './components/PromosAndTrainersModal';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -40,6 +43,8 @@ export default function App() {
   const [members, setMembers] = useState([]);
   const [tariffs, setTariffs] = useState([]);
   const [subscriptions, setSubscriptions] = useState([]);
+  const [promos, setPromos] = useState([]);
+  const [trainers, setTrainers] = useState([]);
   const [lastVisitByMember, setLastVisitByMember] = useState({});
   const [todayVisits, setTodayVisits] = useState(0);
   const [todayRevenue, setTodayRevenue] = useState(0);
@@ -56,6 +61,8 @@ export default function App() {
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isTariffsOpen, setIsTariffsOpen] = useState(false);
   const [isSubsOpen, setIsSubsOpen] = useState(false);
+  const [ptModalOpen, setPtModalOpen] = useState(false);
+  const [ptModalTab, setPtModalTab] = useState('promos');
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [activeReceipt, setActiveReceipt] = useState(null);
 
@@ -105,6 +112,8 @@ export default function App() {
     await supabase.auth.signOut();
     setMembers([]);
     setSubscriptions([]);
+    setPromos([]);
+    setTrainers([]);
     setRole('staff');
     setSelectedMemberId(null);
   };
@@ -123,13 +132,24 @@ export default function App() {
         .maybeSingle();
       setRole(roleRow?.role === 'admin' ? 'admin' : 'staff');
 
-      const [{ data: tariffsData }, { data: subsData }, { data: allVisitsData }] = await Promise.all([
+      const [
+        { data: tariffsData },
+        { data: subsData },
+        { data: allVisitsData },
+        { data: promosData },
+        { data: trainersData },
+      ] = await Promise.all([
         supabase.from('tariffs').select('*').order('sort_order', { ascending: true }),
         supabase.from('subscriptions').select('*').order('created_at', { ascending: false }),
         supabase.from('visits').select('member_id, visited_at').order('visited_at', { ascending: false }).limit(1000),
+        supabase.from('promo_offers').select('*').order('created_at', { ascending: false }),
+        supabase.from('trainers').select('*').order('created_at', { ascending: false }),
       ]);
+
       setTariffs(tariffsData || []);
       setSubscriptions(subsData || []);
+      setPromos(promosData || []);
+      setTrainers(trainersData || []);
 
       const visitMap = {};
       (allVisitsData || []).forEach((v) => {
@@ -148,7 +168,6 @@ export default function App() {
       const { data: msData, error: msErr } = await supabase.from('memberships').select('*');
       if (msErr) throw msErr;
 
-      // Авто-пометка истёкших абонементов в БД
       const todayStr = new Date().toISOString().slice(0, 10);
       const expiredIds = (msData || [])
         .filter((ms) => ms.status === 'active' && ms.end_date && ms.end_date < todayStr)
@@ -457,6 +476,28 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           <button
+            onClick={() => {
+              setPtModalTab('promos');
+              setPtModalOpen(true);
+            }}
+            title="Акции и партнёры"
+            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-300 transition"
+          >
+            <Sparkles className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => {
+              setPtModalTab('trainers');
+              setPtModalOpen(true);
+            }}
+            title="Тренеры и слоты"
+            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-sky-300 transition"
+          >
+            <Dumbbell className="w-4 h-4" />
+          </button>
+
+          <button
             onClick={() => setIsQuickSaleOpen(true)}
             title="Быстрая продажа / долг"
             className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-emerald-400 transition"
@@ -552,6 +593,79 @@ export default function App() {
         </div>
       </section>
 
+      {/* Компактная лента акций/партнёров и тренеров */}
+      <section className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
+        <div
+          onClick={() => {
+            setPtModalTab('promos');
+            setPtModalOpen(true);
+          }}
+          className="p-3.5 rounded-2xl bg-zinc-900/90 hover:border-amber-400/40 border border-zinc-800 cursor-pointer transition"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Акции и партнёры ({promos.length})</span>
+            </span>
+            <span className="text-[11px] text-zinc-400">Управление →</span>
+          </div>
+          {promos.length === 0 ? (
+            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить акцию или партнёра</div>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {promos.slice(0, 4).map((p) => (
+                <div
+                  key={p.id}
+                  className="shrink-0 px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs"
+                >
+                  <span className="font-semibold text-zinc-100">{p.title}</span>
+                  {p.badge && (
+                    <span className="ml-1.5 text-[10px] text-yellow-400 font-bold">{p.badge}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div
+          onClick={() => {
+            setPtModalTab('trainers');
+            setPtModalOpen(true);
+          }}
+          className="p-3.5 rounded-2xl bg-zinc-900/90 hover:border-sky-400/40 border border-zinc-800 cursor-pointer transition"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+              <Dumbbell className="w-3.5 h-3.5" />
+              <span>Тренеры и окна ({trainers.length})</span>
+            </span>
+            <span className="text-[11px] text-zinc-400">Записать / прайс →</span>
+          </div>
+          {trainers.length === 0 ? (
+            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить тренеров и цены</div>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {trainers.slice(0, 4).map((tr) => (
+                <div
+                  key={tr.id}
+                  className="shrink-0 px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs"
+                >
+                  <div className="font-semibold text-zinc-100">
+                    {tr.full_name} · {Number(tr.price_single || 0).toLocaleString('ru-RU')}₸
+                  </div>
+                  {tr.available_slots && (
+                    <div className="text-[10px] text-emerald-300/90 truncate max-w-[180px]">
+                      {tr.available_slots}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
       {error && (
         <div className="max-w-5xl mx-auto mb-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -623,17 +737,17 @@ export default function App() {
             { id: 'inactive', label: `Давно не были ≥10 дн. (${stats.inactive})` },
             { id: 'frozen', label: `Заморожены (${stats.frozen})` },
             { id: 'expired', label: `Просрочены (${stats.expired})` },
-          ].map((tab) => (
+          ].map((tabItem) => (
             <button
-              key={tab.id}
-              onClick={() => setStatusFilter(tab.id)}
+              key={tabItem.id}
+              onClick={() => setStatusFilter(tabItem.id)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap border transition ${
-                statusFilter === tab.id
+                statusFilter === tabItem.id
                   ? 'bg-yellow-400 text-zinc-950 border-yellow-400 font-semibold'
                   : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-700'
               }`}
             >
-              {tab.label}
+              {tabItem.label}
             </button>
           ))}
         </div>
@@ -744,6 +858,19 @@ export default function App() {
           showToast(msg);
           await loadData();
         }}
+        onError={setError}
+        onReceipt={setActiveReceipt}
+      />
+
+      <PromosAndTrainersModal
+        isOpen={ptModalOpen}
+        onClose={() => setPtModalOpen(false)}
+        initialTab={ptModalTab}
+        promos={promos}
+        trainers={trainers}
+        members={members}
+        onRefresh={loadData}
+        onToast={showToast}
         onError={setError}
         onReceipt={setActiveReceipt}
       />
