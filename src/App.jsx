@@ -17,6 +17,7 @@ import {
   Tag,
   MessageCircle,
   Repeat,
+  ShoppingBag,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import AddMemberModal from './components/AddMemberModal';
@@ -26,6 +27,7 @@ import CashReportModal from './components/CashReportModal';
 import TariffsModal from './components/TariffsModal';
 import ReceiptModal from './components/ReceiptModal';
 import SubscriptionsModal from './components/SubscriptionsModal';
+import QuickSaleModal from './components/QuickSaleModal';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -38,6 +40,7 @@ export default function App() {
   const [members, setMembers] = useState([]);
   const [tariffs, setTariffs] = useState([]);
   const [subscriptions, setSubscriptions] = useState([]);
+  const [lastVisitByMember, setLastVisitByMember] = useState({});
   const [todayVisits, setTodayVisits] = useState(0);
   const [todayRevenue, setTodayRevenue] = useState(0);
   const [monthTotal, setMonthTotal] = useState(0);
@@ -48,6 +51,7 @@ export default function App() {
   const [toast, setToast] = useState('');
 
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isQuickSaleOpen, setIsQuickSaleOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isTariffsOpen, setIsTariffsOpen] = useState(false);
@@ -119,12 +123,21 @@ export default function App() {
         .maybeSingle();
       setRole(roleRow?.role === 'admin' ? 'admin' : 'staff');
 
-      const [{ data: tariffsData }, { data: subsData }] = await Promise.all([
+      const [{ data: tariffsData }, { data: subsData }, { data: allVisitsData }] = await Promise.all([
         supabase.from('tariffs').select('*').order('sort_order', { ascending: true }),
         supabase.from('subscriptions').select('*').order('created_at', { ascending: false }),
+        supabase.from('visits').select('member_id, visited_at').order('visited_at', { ascending: false }).limit(1000),
       ]);
       setTariffs(tariffsData || []);
       setSubscriptions(subsData || []);
+
+      const visitMap = {};
+      (allVisitsData || []).forEach((v) => {
+        if (v.member_id && !visitMap[v.member_id]) {
+          visitMap[v.member_id] = v.visited_at;
+        }
+      });
+      setLastVisitByMember(visitMap);
 
       const { data: membersData, error: membersErr } = await supabase
         .from('members')
@@ -135,9 +148,23 @@ export default function App() {
       const { data: msData, error: msErr } = await supabase.from('memberships').select('*');
       if (msErr) throw msErr;
 
+      // Авто-пометка истёкших абонементов в БД
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const expiredIds = (msData || [])
+        .filter((ms) => ms.status === 'active' && ms.end_date && ms.end_date < todayStr)
+        .map((ms) => ms.id);
+
+      if (expiredIds.length > 0) {
+        await supabase.from('memberships').update({ status: 'expired' }).in('id', expiredIds);
+      }
+
+      const normalizedMs = (msData || []).map((ms) =>
+        expiredIds.includes(ms.id) ? { ...ms, status: 'expired' } : ms
+      );
+
       const mergedMembers = (membersData || []).map((m) => ({
         ...m,
-        memberships: (msData || []).filter((ms) => ms.member_id === m.id),
+        memberships: normalizedMs.filter((ms) => ms.member_id === m.id),
       }));
 
       const now = new Date();
@@ -240,6 +267,16 @@ export default function App() {
     };
   };
 
+  const isInactiveLong = (member) => {
+    const ms = getActiveMembership(member);
+    const meta = getMembershipMeta(ms);
+    if (meta.key !== 'active' && meta.key !== 'expiring') return false;
+    const lastV = lastVisitByMember[member.id];
+    if (!lastV) return true;
+    const daysSinceVisit = (Date.now() - new Date(lastV).getTime()) / (1000 * 60 * 60 * 24);
+    return daysSinceVisit >= 10;
+  };
+
   const handleCheckIn = async (member, e) => {
     if (e) e.stopPropagation();
     const ms = getActiveMembership(member);
@@ -281,11 +318,13 @@ export default function App() {
     let expiring = 0;
     let frozen = 0;
     let expired = 0;
+    let inactive = 0;
     const followUp = [];
 
     members.forEach((m) => {
       const ms = getActiveMembership(m);
       const meta = getMembershipMeta(ms);
+      if (isInactiveLong(m)) inactive += 1;
       if (meta.key === 'active') active += 1;
       else if (meta.key === 'expiring') {
         active += 1;
@@ -301,8 +340,8 @@ export default function App() {
     });
 
     const pastDueSubs = subscriptions.filter((s) => s.status === 'past_due').length;
-    return { active, expiring, frozen, expired, followUp, pastDueSubs };
-  }, [members, subscriptions]);
+    return { active, expiring, frozen, expired, inactive, followUp, pastDueSubs };
+  }, [members, subscriptions, lastVisitByMember]);
 
   const filteredMembers = useMemo(() => {
     return members.filter((m) => {
@@ -315,11 +354,12 @@ export default function App() {
       if (!matchesSearch) return false;
 
       if (statusFilter === 'all') return true;
+      if (statusFilter === 'inactive') return isInactiveLong(m);
       const meta = getMembershipMeta(getActiveMembership(m));
       if (statusFilter === 'active') return meta.key === 'active' || meta.key === 'expiring';
       return meta.key === statusFilter;
     });
-  }, [members, search, statusFilter]);
+  }, [members, search, statusFilter, lastVisitByMember]);
 
   const selectedMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) || null,
@@ -417,6 +457,14 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           <button
+            onClick={() => setIsQuickSaleOpen(true)}
+            title="Быстрая продажа / долг"
+            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-emerald-400 transition"
+          >
+            <ShoppingBag className="w-4 h-4" />
+          </button>
+
+          <button
             onClick={() => setIsSubsOpen(true)}
             title="Рекуррентные подписки"
             className="relative flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl text-xs transition"
@@ -441,10 +489,9 @@ export default function App() {
           <button
             onClick={() => setIsImportOpen(true)}
             title="Импорт базы"
-            className="flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition"
+            className="p-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition"
           >
             <Upload className="w-4 h-4 text-yellow-400" />
-            <span className="hidden sm:inline">Импорт</span>
           </button>
 
           <button
@@ -573,6 +620,7 @@ export default function App() {
             { id: 'all', label: `Все (${members.length})` },
             { id: 'active', label: `Активные (${stats.active})` },
             { id: 'expiring', label: `Истекают ≤3 дн. (${stats.expiring})` },
+            { id: 'inactive', label: `Давно не были ≥10 дн. (${stats.inactive})` },
             { id: 'frozen', label: `Заморожены (${stats.frozen})` },
             { id: 'expired', label: `Просрочены (${stats.expired})` },
           ].map((tab) => (
@@ -680,6 +728,18 @@ export default function App() {
         onClose={() => setIsAddOpen(false)}
         tariffs={tariffs}
         existingMembers={members}
+        onSuccess={async (msg) => {
+          showToast(msg);
+          await loadData();
+        }}
+        onError={setError}
+        onReceipt={setActiveReceipt}
+      />
+
+      <QuickSaleModal
+        isOpen={isQuickSaleOpen}
+        onClose={() => setIsQuickSaleOpen(false)}
+        members={members}
         onSuccess={async (msg) => {
           showToast(msg);
           await loadData();
