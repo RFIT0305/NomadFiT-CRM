@@ -22,7 +22,6 @@ export default function App() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
-  // Модалка добавления клиента
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -58,15 +57,19 @@ export default function App() {
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
 
-      const { count: visitsCount } = await supabase
+      const { count: visitsCount, error: visitsErr } = await supabase
         .from('visits')
         .select('*', { count: 'exact', head: true })
         .gte('visited_at', startOfDay.toISOString());
 
-      const { data: paymentsData } = await supabase
+      if (visitsErr) throw visitsErr;
+
+      const { data: paymentsData, error: payErr } = await supabase
         .from('payments')
         .select('amount')
         .gte('paid_at', startOfDay.toISOString());
+
+      if (payErr) throw payErr;
 
       const rev = (paymentsData || []).reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
@@ -98,7 +101,11 @@ export default function App() {
       return { label: 'Заморожен', cls: 'bg-sky-500/10 text-sky-400 border-sky-500/20' };
     }
     const today = new Date().toISOString().slice(0, 10);
-    if (ms.status === 'expired' || ms.end_date < today || (ms.remaining_visits !== null && ms.remaining_visits <= 0)) {
+    if (
+      ms.status === 'expired' ||
+      ms.end_date < today ||
+      (ms.remaining_visits !== null && ms.remaining_visits <= 0)
+    ) {
       return { label: 'Просрочен', cls: 'bg-rose-500/10 text-rose-400 border-rose-500/20' };
     }
     return { label: 'Активен', cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' };
@@ -147,7 +154,7 @@ export default function App() {
       if (msErr) throw msErr;
 
       if (numericPrice > 0) {
-        await supabase.from('payments').insert([
+        const { error: pErr } = await supabase.from('payments').insert([
           {
             member_id: newMember.id,
             membership_id: newMs.id,
@@ -155,6 +162,7 @@ export default function App() {
             method: payMethod,
           },
         ]);
+        if (pErr) throw pErr;
       }
 
       setFullName('');
@@ -172,6 +180,7 @@ export default function App() {
 
   const handleCheckIn = async (member) => {
     const ms = getActiveMembership(member);
+    setError('');
     try {
       const { error: vErr } = await supabase.from('visits').insert([
         {
@@ -215,7 +224,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 sm:p-8 pb-24">
-      {/* Уведомление */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-yellow-400 text-zinc-950 font-semibold px-4 py-3 rounded-xl shadow-lg">
           <CheckCircle2 className="w-5 h-5" />
@@ -223,7 +231,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Шапка */}
       <header className="max-w-5xl mx-auto flex items-center justify-between border-b border-zinc-800 pb-4 mb-6">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg">
@@ -244,7 +251,6 @@ export default function App() {
         </button>
       </header>
 
-      {/* Метрики */}
       <section className="max-w-5xl mx-auto grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800">
           <Users className="w-5 h-5 text-yellow-400 mb-2" />
@@ -268,7 +274,6 @@ export default function App() {
         </div>
       </section>
 
-      {/* Ошибка */}
       {error && (
         <div className="max-w-5xl mx-auto mb-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-center gap-2">
           <AlertCircle className="w-5 h-5 shrink-0" />
@@ -276,7 +281,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Поиск и список клиентов */}
       <main className="max-w-5xl mx-auto">
         <div className="relative mb-4">
           <Search className="w-5 h-5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -343,7 +347,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Модальное окно добавления клиента */}
       {isAddOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
