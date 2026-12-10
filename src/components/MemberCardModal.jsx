@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Receipt,
   MessageCircle,
+  Repeat,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -27,6 +28,7 @@ export default function MemberCardModal({
   membership,
   statusMeta,
   tariffs = [],
+  subscriptions = [],
   isAdmin = false,
   onClose,
   onRefresh,
@@ -40,6 +42,7 @@ export default function MemberCardModal({
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  // Продление
   const [isRenewOpen, setIsRenewOpen] = useState(false);
   const [renewPlan, setRenewPlan] = useState('Безлимит 1 мес');
   const [renewDays, setRenewDays] = useState(30);
@@ -47,10 +50,20 @@ export default function MemberCardModal({
   const [renewPrice, setRenewPrice] = useState('15000');
   const [renewMethod, setRenewMethod] = useState('kaspi');
 
+  // Подписка (автосписание)
+  const [isSubOpen, setIsSubOpen] = useState(false);
+  const [subPlan, setSubPlan] = useState('Подписка 12 мес (ежемесячно)');
+  const [subAmount, setSubAmount] = useState('15000');
+  const [subCycles, setSubCycles] = useState('12');
+  const [subInterval, setSubInterval] = useState('30');
+  const [subCardLast4, setSubCardLast4] = useState('4242');
+
+  // Возврат
   const [isRefundOpen, setIsRefundOpen] = useState(false);
   const [refundAmount, setRefundAmount] = useState('');
   const [refundMethod, setRefundMethod] = useState('kaspi');
 
+  // Редактирование
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
@@ -90,6 +103,7 @@ export default function MemberCardModal({
   useEffect(() => {
     if (!member) return;
     setIsRenewOpen(false);
+    setIsSubOpen(false);
     setIsRefundOpen(false);
     setIsEditOpen(false);
     setEditName(member.full_name || '');
@@ -101,8 +115,123 @@ export default function MemberCardModal({
 
   if (!member) return null;
 
+  const activeSub = (subscriptions || []).find(
+    (s) => s.member_id === member.id && (s.status === 'active' || s.status === 'past_due')
+  );
   const usedFreezeDays = freezes.reduce((sum, f) => sum + Number(f.added_days || 0), 0);
   const waPhone = String(member.phone || '').replace(/\D/g, '');
+
+  const closeAllForms = () => {
+    setIsRenewOpen(false);
+    setIsSubOpen(false);
+    setIsRefundOpen(false);
+    setIsEditOpen(false);
+  };
+
+  const handleCreateSubscription = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    onError('');
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      let baseDate = today;
+      if (membership && membership.end_date) {
+        const existingEnd = new Date(`${membership.end_date}T00:00:00`);
+        if (existingEnd > today) baseDate = existingEnd;
+      }
+
+      const intervalDays = Number(subInterval || 30);
+      const numericAmount = Number(subAmount || 0);
+      const totalCycles = Number(subCycles || 12);
+
+      const firstEnd = new Date(baseDate);
+      firstEnd.setDate(firstEnd.getDate() + intervalDays);
+      const firstEndStr = firstEnd.toISOString().slice(0, 10);
+
+      const nextCharge = new Date();
+      nextCharge.setDate(nextCharge.getDate() + intervalDays);
+      const nextChargeStr = nextCharge.toISOString().slice(0, 10);
+
+      // 1. Выдаём первый месяц абонемента
+      const { data: createdMs, error: msErr } = await supabase
+        .from('memberships')
+        .insert([
+          {
+            member_id: member.id,
+            plan_name: subPlan.trim() || 'Подписка',
+            total_visits: null,
+            remaining_visits: null,
+            start_date: today.toISOString().slice(0, 10),
+            end_date: firstEndStr,
+            status: 'active',
+            price: numericAmount,
+          },
+        ])
+        .select()
+        .single();
+      if (msErr) throw msErr;
+
+      // 2. Проводим первый платёж в кассу
+      let createdPayment = null;
+      if (numericAmount > 0) {
+        const { data: pData, error: pErr } = await supabase
+          .from('payments')
+          .insert([
+            {
+              member_id: member.id,
+              membership_id: createdMs.id,
+              amount: numericAmount,
+              method: 'card',
+              entry_type: 'payment',
+            },
+          ])
+          .select()
+          .single();
+        if (pErr) throw pErr;
+        createdPayment = pData;
+      }
+
+      // 3. Создаём подписку в таблице subscriptions
+      const cleanLast4 = String(subCardLast4 || '4242').replace(/\D/g, '').slice(-4) || '4242';
+      const { error: subErr } = await supabase.from('subscriptions').insert([
+        {
+          member_id: member.id,
+          plan_name: subPlan.trim() || 'Подписка',
+          amount: numericAmount,
+          interval_days: intervalDays,
+          total_cycles: totalCycles,
+          completed_cycles: 1,
+          next_charge_date: nextChargeStr,
+          status: 'active',
+          provider: 'sandbox',
+          card_mask: `•••• ${cleanLast4}`,
+          card_token: `tok_test_${Date.now()}`,
+        },
+      ]);
+      if (subErr) throw subErr;
+
+      setIsSubOpen(false);
+      onToast(`Подписка оформлена (${numericAmount.toLocaleString('ru-RU')} ₸ / мес)`);
+      await onRefresh();
+      await loadHistory(member.id);
+
+      if (createdPayment && onReceipt) {
+        onReceipt({
+          ...createdPayment,
+          memberName: member.full_name,
+          phone: member.phone,
+          planName: `${subPlan} (платёж 1/${totalCycles})`,
+          endDate: firstEndStr,
+        });
+      }
+    } catch (err) {
+      onError(err.message || 'Не удалось оформить подписку');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleToggleFreeze = async () => {
     if (!membership) return;
@@ -416,6 +545,33 @@ export default function MemberCardModal({
           </button>
         </div>
 
+        {/* Статус активной подписки */}
+        {activeSub && (
+          <div className="mt-4 p-3 rounded-xl bg-violet-500/10 border border-violet-500/30 text-xs flex items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-violet-300 flex items-center gap-1.5">
+                <Repeat className="w-3.5 h-3.5" />
+                <span>
+                  Подписка ({activeSub.completed_cycles}/{activeSub.total_cycles}) ·{' '}
+                  {Number(activeSub.amount).toLocaleString('ru-RU')} ₸
+                </span>
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">
+                Карта {activeSub.card_mask} · След. списание: {activeSub.next_charge_date}
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] border ${
+                activeSub.status === 'past_due'
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+              }`}
+            >
+              {activeSub.status === 'past_due' ? 'Ошибка оплаты' : 'Активна'}
+            </span>
+          </div>
+        )}
+
         {/* Текущий абонемент */}
         {membership && (
           <div className="my-4 p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs space-y-1.5">
@@ -454,14 +610,26 @@ export default function MemberCardModal({
         <div className="grid grid-cols-2 gap-2.5 my-4">
           <button
             onClick={() => {
-              setIsRenewOpen(!isRenewOpen);
-              setIsRefundOpen(false);
-              setIsEditOpen(false);
+              const next = !isRenewOpen;
+              closeAllForms();
+              setIsRenewOpen(next);
             }}
             className="flex items-center justify-center gap-2 bg-yellow-400 hover:bg-yellow-300 text-zinc-950 font-semibold py-2.5 px-3 rounded-xl text-xs transition"
           >
             <RefreshCw className="w-4 h-4" />
-            <span>Продлить абонемент</span>
+            <span>Продлить разово</span>
+          </button>
+
+          <button
+            onClick={() => {
+              const next = !isSubOpen;
+              closeAllForms();
+              setIsSubOpen(next);
+            }}
+            className="flex items-center justify-center gap-2 bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/30 font-semibold py-2.5 px-3 rounded-xl text-xs transition"
+          >
+            <Repeat className="w-4 h-4" />
+            <span>Подписка (авто)</span>
           </button>
 
           {membership && statusMeta.key !== 'expired' && (
@@ -486,9 +654,9 @@ export default function MemberCardModal({
 
           <button
             onClick={() => {
-              setIsEditOpen(!isEditOpen);
-              setIsRenewOpen(false);
-              setIsRefundOpen(false);
+              const next = !isEditOpen;
+              closeAllForms();
+              setIsEditOpen(next);
             }}
             className="flex items-center justify-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-2.5 px-3 rounded-xl text-xs transition"
           >
@@ -496,36 +664,105 @@ export default function MemberCardModal({
             <span>Профиль / Заметки</span>
           </button>
 
-          {isAdmin ? (
-            <div className="grid grid-cols-2 gap-2">
+          {isAdmin && (
+            <div className="col-span-2 grid grid-cols-2 gap-2">
               <button
                 onClick={() => {
-                  setIsRefundOpen(!isRefundOpen);
-                  setIsRenewOpen(false);
-                  setIsEditOpen(false);
+                  const next = !isRefundOpen;
+                  closeAllForms();
+                  setIsRefundOpen(next);
                 }}
-                className="flex items-center justify-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 py-2.5 px-2 rounded-xl text-xs transition"
+                className="flex items-center justify-center gap-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 py-2.5 px-2 rounded-xl text-xs transition"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Возврат</span>
+                <span>Возврат средств</span>
               </button>
               <button
                 disabled={busy}
                 onClick={handleDelete}
-                title="Удалить клиента"
-                className="flex items-center justify-center bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 py-2.5 px-2 rounded-xl text-xs transition"
+                className="flex items-center justify-center gap-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 py-2.5 px-2 rounded-xl text-xs transition"
               >
                 <Trash2 className="w-4 h-4" />
+                <span>Удалить клиента</span>
               </button>
-            </div>
-          ) : (
-            <div className="flex items-center justify-center text-[11px] text-zinc-500 bg-zinc-950 rounded-xl border border-zinc-800 px-2">
-              Роль: сотрудник
             </div>
           )}
         </div>
 
-        {/* Форма продления */}
+        {/* Форма оформления подписки */}
+        {isSubOpen && (
+          <form
+            onSubmit={handleCreateSubscription}
+            className="my-4 p-4 rounded-xl bg-zinc-950 border border-violet-500/40 space-y-3"
+          >
+            <div className="text-xs font-bold text-violet-300">
+              Оформить рекуррентную подписку (Sandbox)
+            </div>
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">Название подписки</label>
+              <input
+                type="text"
+                required
+                value={subPlan}
+                onChange={(e) => setSubPlan(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-violet-400"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1">Списание в мес. (₸)</label>
+                <input
+                  type="number"
+                  required
+                  value={subAmount}
+                  onChange={(e) => setSubAmount(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-violet-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1">Всего месяцев</label>
+                <input
+                  type="number"
+                  required
+                  min="2"
+                  max="36"
+                  value={subCycles}
+                  onChange={(e) => setSubCycles(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-violet-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1">Период (дней)</label>
+                <input
+                  type="number"
+                  required
+                  value={subInterval}
+                  onChange={(e) => setSubInterval(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-violet-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1">4 цифры карты (тест)</label>
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={subCardLast4}
+                  onChange={(e) => setSubCardLast4(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs outline-none focus:border-violet-400"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full bg-violet-500 hover:bg-violet-400 text-white font-bold py-2.5 rounded-lg text-xs"
+            >
+              {busy ? 'Оформляем...' : 'Активировать подписку (списать 1-й месяц)'}
+            </button>
+          </form>
+        )}
+
+        {/* Форма разового продления */}
         {isRenewOpen && (
           <form
             onSubmit={handleRenew}
