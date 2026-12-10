@@ -16,6 +16,7 @@ import {
   StickyNote,
   Tag,
   MessageCircle,
+  Repeat,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import AddMemberModal from './components/AddMemberModal';
@@ -24,6 +25,7 @@ import ImportMembersModal from './components/ImportMembersModal';
 import CashReportModal from './components/CashReportModal';
 import TariffsModal from './components/TariffsModal';
 import ReceiptModal from './components/ReceiptModal';
+import SubscriptionsModal from './components/SubscriptionsModal';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -35,6 +37,7 @@ export default function App() {
 
   const [members, setMembers] = useState([]);
   const [tariffs, setTariffs] = useState([]);
+  const [subscriptions, setSubscriptions] = useState([]);
   const [todayVisits, setTodayVisits] = useState(0);
   const [todayRevenue, setTodayRevenue] = useState(0);
   const [monthTotal, setMonthTotal] = useState(0);
@@ -48,6 +51,7 @@ export default function App() {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isTariffsOpen, setIsTariffsOpen] = useState(false);
+  const [isSubsOpen, setIsSubsOpen] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [activeReceipt, setActiveReceipt] = useState(null);
 
@@ -96,6 +100,7 @@ export default function App() {
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setMembers([]);
+    setSubscriptions([]);
     setRole('staff');
     setSelectedMemberId(null);
   };
@@ -114,11 +119,12 @@ export default function App() {
         .maybeSingle();
       setRole(roleRow?.role === 'admin' ? 'admin' : 'staff');
 
-      const { data: tariffsData } = await supabase
-        .from('tariffs')
-        .select('*')
-        .order('sort_order', { ascending: true });
+      const [{ data: tariffsData }, { data: subsData }] = await Promise.all([
+        supabase.from('tariffs').select('*').order('sort_order', { ascending: true }),
+        supabase.from('subscriptions').select('*').order('created_at', { ascending: false }),
+      ]);
       setTariffs(tariffsData || []);
+      setSubscriptions(subsData || []);
 
       const { data: membersData, error: membersErr } = await supabase
         .from('members')
@@ -294,8 +300,9 @@ export default function App() {
       }
     });
 
-    return { active, expiring, frozen, expired, followUp };
-  }, [members]);
+    const pastDueSubs = subscriptions.filter((s) => s.status === 'past_due').length;
+    return { active, expiring, frozen, expired, followUp, pastDueSubs };
+  }, [members, subscriptions]);
 
   const filteredMembers = useMemo(() => {
     return members.filter((m) => {
@@ -409,6 +416,20 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsSubsOpen(true)}
+            title="Рекуррентные подписки"
+            className="relative flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl text-xs transition"
+          >
+            <Repeat className="w-4 h-4 text-violet-400" />
+            <span className="hidden sm:inline">Подписки</span>
+            {stats.pastDueSubs > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                {stats.pastDueSubs}
+              </span>
+            )}
+          </button>
+
           <button
             onClick={() => setIsTariffsOpen(true)}
             title="Тарифы"
@@ -580,6 +601,9 @@ export default function App() {
             {filteredMembers.map((member) => {
               const ms = getActiveMembership(member);
               const meta = getMembershipMeta(ms);
+              const memberSub = subscriptions.find(
+                (s) => s.member_id === member.id && (s.status === 'active' || s.status === 'past_due')
+              );
               return (
                 <div
                   key={member.id}
@@ -592,6 +616,20 @@ export default function App() {
                       <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${meta.cls}`}>
                         {meta.label}
                       </span>
+                      {memberSub && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border inline-flex items-center gap-1 ${
+                            memberSub.status === 'past_due'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                              : 'bg-violet-500/15 text-violet-300 border-violet-500/30'
+                          }`}
+                        >
+                          <Repeat className="w-3 h-3" />
+                          <span>
+                            Подписка {memberSub.completed_cycles}/{memberSub.total_cycles}
+                          </span>
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-4 text-xs text-zinc-400 mt-1.5 flex-wrap">
                       <span className="flex items-center gap-1">
@@ -657,12 +695,23 @@ export default function App() {
           selectedMember ? getMembershipMeta(getActiveMembership(selectedMember)) : null
         }
         tariffs={tariffs}
+        subscriptions={subscriptions}
         isAdmin={isAdmin}
         onClose={() => setSelectedMemberId(null)}
         onRefresh={loadData}
         onToast={showToast}
         onError={setError}
         onReceipt={setActiveReceipt}
+      />
+
+      <SubscriptionsModal
+        isOpen={isSubsOpen}
+        onClose={() => setIsSubsOpen(false)}
+        subscriptions={subscriptions}
+        members={members}
+        onRefresh={loadData}
+        onToast={showToast}
+        onError={setError}
       />
 
       <ImportMembersModal
