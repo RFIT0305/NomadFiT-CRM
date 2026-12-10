@@ -6,6 +6,7 @@ import {
   Ban,
   Play,
   CreditCard,
+  CalendarClock,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -39,88 +40,101 @@ export default function SubscriptionsModal({
 }) {
   const [filter, setFilter] = useState('all');
   const [busyId, setBusyId] = useState(null);
+  const [batchRunning, setBatchRunning] = useState(false);
 
   if (!isOpen) return null;
 
   const memberMap = Object.fromEntries((members || []).map((m) => [m.id, m]));
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const dueSubs = subscriptions.filter(
+    (s) => s.status === 'active' && s.next_charge_date && s.next_charge_date <= todayStr
+  );
 
   const filtered = subscriptions.filter((s) => {
     if (filter === 'all') return true;
     return s.status === filter;
   });
 
+  const chargeSingleSub = async (sub) => {
+    const member = memberMap[sub.member_id];
+    const nextCycle = Number(sub.completed_cycles || 0) + 1;
+    const isFinished = nextCycle >= Number(sub.total_cycles || 12);
+
+    const { error: pErr } = await supabase.from('payments').insert([
+      {
+        member_id: sub.member_id,
+        amount: Number(sub.amount || 0),
+        method: 'card',
+        entry_type: 'payment',
+        sale_category: 'subscription',
+        notes: `Автосписание: ${sub.plan_name}`,
+      },
+    ]);
+    if (pErr) throw pErr;
+
+    const existingMs = (member?.memberships || []).sort(
+      (a, b) => new Date(b.created_at) - new Date(a.created_at)
+    )[0];
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let baseDate = today;
+    if (existingMs?.end_date) {
+      const end = new Date(`${existingMs.end_date}T00:00:00`);
+      if (end > today) baseDate = end;
+    }
+
+    const nextEnd = new Date(baseDate);
+    nextEnd.setDate(nextEnd.getDate() + Number(sub.interval_days || 30));
+    const nextEndStr = nextEnd.toISOString().slice(0, 10);
+
+    if (existingMs) {
+      const { error: msErr } = await supabase
+        .from('memberships')
+        .update({
+          end_date: nextEndStr,
+          status: 'active',
+        })
+        .eq('id', existingMs.id);
+      if (msErr) throw msErr;
+    } else {
+      const { error: newMsErr } = await supabase.from('memberships').insert([
+        {
+          member_id: sub.member_id,
+          plan_name: sub.plan_name,
+          start_date: today.toISOString().slice(0, 10),
+          end_date: nextEndStr,
+          status: 'active',
+          price: Number(sub.amount || 0),
+        },
+      ]);
+      if (newMsErr) throw newMsErr;
+    }
+
+    const nextCharge = new Date();
+    nextCharge.setDate(nextCharge.getDate() + Number(sub.interval_days || 30));
+
+    const { error: sErr } = await supabase
+      .from('subscriptions')
+      .update({
+        completed_cycles: nextCycle,
+        status: isFinished ? 'completed' : 'active',
+        next_charge_date: nextCharge.toISOString().slice(0, 10),
+        last_error: null,
+      })
+      .eq('id', sub.id);
+    if (sErr) throw sErr;
+
+    return nextEndStr;
+  };
+
   const handleSimulateSuccessCharge = async (sub) => {
     setBusyId(sub.id);
     onError?.('');
     try {
-      const member = memberMap[sub.member_id];
-      const nextCycle = Number(sub.completed_cycles || 0) + 1;
-      const isFinished = nextCycle >= Number(sub.total_cycles || 12);
-
-      const { error: pErr } = await supabase.from('payments').insert([
-        {
-          member_id: sub.member_id,
-          amount: Number(sub.amount || 0),
-          method: 'card',
-          entry_type: 'payment',
-        },
-      ]);
-      if (pErr) throw pErr;
-
-      const existingMs = (member?.memberships || []).sort(
-        (a, b) => new Date(b.created_at) - new Date(a.created_at)
-      )[0];
-
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-
-      let baseDate = today;
-      if (existingMs?.end_date) {
-        const end = new Date(`${existingMs.end_date}T00:00:00`);
-        if (end > today) baseDate = end;
-      }
-
-      const nextEnd = new Date(baseDate);
-      nextEnd.setDate(nextEnd.getDate() + Number(sub.interval_days || 30));
-      const nextEndStr = nextEnd.toISOString().slice(0, 10);
-
-      if (existingMs) {
-        const { error: msErr } = await supabase
-          .from('memberships')
-          .update({
-            end_date: nextEndStr,
-            status: 'active',
-          })
-          .eq('id', existingMs.id);
-        if (msErr) throw msErr;
-      } else {
-        const { error: newMsErr } = await supabase.from('memberships').insert([
-          {
-            member_id: sub.member_id,
-            plan_name: sub.plan_name,
-            start_date: today.toISOString().slice(0, 10),
-            end_date: nextEndStr,
-            status: 'active',
-            price: Number(sub.amount || 0),
-          },
-        ]);
-        if (newMsErr) throw newMsErr;
-      }
-
-      const nextCharge = new Date();
-      nextCharge.setDate(nextCharge.getDate() + Number(sub.interval_days || 30));
-
-      const { error: sErr } = await supabase
-        .from('subscriptions')
-        .update({
-          completed_cycles: nextCycle,
-          status: isFinished ? 'completed' : 'active',
-          next_charge_date: nextCharge.toISOString().slice(0, 10),
-          last_error: null,
-        })
-        .eq('id', sub.id);
-      if (sErr) throw sErr;
-
+      const nextEndStr = await chargeSingleSub(sub);
       onToast(
         `Списано ${Number(sub.amount).toLocaleString('ru-RU')} ₸ · Продлено до ${nextEndStr}`
       );
@@ -129,6 +143,23 @@ export default function SubscriptionsModal({
       onError?.(err.message || 'Ошибка симуляции списания');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleRunDueBatch = async () => {
+    if (!dueSubs.length) return;
+    setBatchRunning(true);
+    onError?.('');
+    try {
+      for (const sub of dueSubs) {
+        await chargeSingleSub(sub);
+      }
+      onToast(`Обработано списаний за сегодня: ${dueSubs.length}`);
+      await onRefresh?.();
+    } catch (err) {
+      onError?.(err.message || 'Ошибка пакетного списания');
+    } finally {
+      setBatchRunning(false);
     }
   };
 
@@ -179,13 +210,13 @@ export default function SubscriptionsModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-4 gap-2">
           <div className="flex items-center gap-2">
             <Repeat className="w-5 h-5 text-yellow-400" />
             <div>
               <h2 className="text-lg font-bold">Рекуррентные подписки</h2>
               <p className="text-[11px] text-zinc-400">
-                Режим песочницы (sandbox) — проверка автосписаний до подключения эквайринга
+                Песочница (sandbox) · к списанию сегодня: {dueSubs.length}
               </p>
             </div>
           </div>
@@ -193,6 +224,22 @@ export default function SubscriptionsModal({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {dueSubs.length > 0 && (
+          <div className="mb-4 p-3 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-between gap-2">
+            <div className="text-xs text-violet-200 flex items-center gap-1.5">
+              <CalendarClock className="w-4 h-4 text-violet-300 shrink-0" />
+              <span>Наступила дата списания для {dueSubs.length} подписок</span>
+            </div>
+            <button
+              disabled={batchRunning}
+              onClick={handleRunDueBatch}
+              className="px-3 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 text-white text-xs font-bold shrink-0"
+            >
+              {batchRunning ? 'Списываем...' : 'Списать все за сегодня'}
+            </button>
+          </div>
+        )}
 
         <div className="flex gap-2 overflow-x-auto pb-3 mb-3">
           {[
@@ -233,7 +280,7 @@ export default function SubscriptionsModal({
             {filtered.map((sub) => {
               const member = memberMap[sub.member_id];
               const meta = STATUS_META[sub.status] || STATUS_META.active;
-              const isBusy = busyId === sub.id;
+              const isBusy = busyId === sub.id || batchRunning;
 
               return (
                 <div
