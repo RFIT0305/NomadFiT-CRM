@@ -13,6 +13,11 @@ import {
   StickyNote,
   MessageCircle,
   ExternalLink,
+  LayoutDashboard,
+  Megaphone,
+  ShoppingBag,
+  Dumbbell,
+  Plus,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import ClientSignupModal from './components/ClientSignupModal';
@@ -732,8 +737,91 @@ function BuiltInClientCabinet({
   );
 }
 
+/* ===================== NOMAD UI: вспомогательные части ===================== */
+
+const TABS = [
+  { id: 'overview', label: 'Обзор', short: 'Обзор', Icon: LayoutDashboard },
+  { id: 'clients', label: 'Клиенты', short: 'Клиенты', Icon: Users },
+  { id: 'promos', label: 'Реклама и партнёры', short: 'Реклама', Icon: Megaphone },
+  { id: 'shop', label: 'Магазин и бар', short: 'Магазин', Icon: ShoppingBag },
+  { id: 'team', label: 'Тренеры и тарифы', short: 'Тренеры', Icon: Dumbbell },
+];
+
+const initialsOf = (s = '') =>
+  String(s)
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] || '')
+    .join('')
+    .toUpperCase() || 'NF';
+
+const fmtShortDate = (iso) =>
+  iso ? new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : null;
+
+function Kpi({ value, label, hint, accent, onClick }) {
+  const interactive = typeof onClick === 'function';
+  const Tag = interactive ? 'button' : 'div';
+  const props = interactive ? { type: 'button', onClick } : {};
+  return (
+    <Tag {...props} className={`card p-4 text-left w-full ${interactive ? 'card-hover' : ''}`}>
+      <div
+        className={`text-2xl sm:text-3xl font-black tracking-tight ${
+          accent ? 'text-yellow-400' : 'text-zinc-100'
+        }`}
+      >
+        {value}
+      </div>
+      <div className="text-xs text-zinc-400 mt-1">{label}</div>
+      {hint && <div className="text-xs font-bold text-yellow-400 mt-2">{hint}</div>}
+    </Tag>
+  );
+}
+
+function SectionHead({ title, sub, action }) {
+  return (
+    <div className="section-bar flex items-end justify-between gap-3 mb-4">
+      <div className="min-w-0">
+        <h2 className="section-title">{title}</h2>
+        {sub && <p className="text-xs text-zinc-400 mt-0.5">{sub}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function StoryBubble({ label, children, onClick, dashed }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-center gap-1.5 shrink-0 w-[68px] active:scale-95 transition"
+    >
+      <span
+        className={`w-14 h-14 rounded-full flex items-center justify-center bg-zinc-900 text-yellow-400 font-black text-xs border-2 ${
+          dashed ? 'border-dashed border-yellow-400/70' : 'border-yellow-400'
+        }`}
+      >
+        {children}
+      </span>
+      <span className="text-[11px] text-zinc-400 truncate w-full text-center">{label}</span>
+    </button>
+  );
+}
+
+function EmptyState({ text, children }) {
+  return (
+    <div className="card p-8 text-center text-sm text-zinc-400 space-y-4">
+      <div>{text}</div>
+      {children}
+    </div>
+  );
+}
+
+
 export default function App() {
   const [viewMode, setViewMode] = useState('staff'); // staff | client
+  const [tab, setTab] = useState('overview'); // overview | clients | promos | shop | team
   const [session, setSession] = useState(null);
   const [role, setRole] = useState('staff');
   const [authLoading, setAuthLoading] = useState(true);
@@ -1126,24 +1214,15 @@ export default function App() {
   if (!session) {
     return (
       <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
-                NF
-              </div>
-              <div>
-                <h1 className="text-lg font-bold">NomadFiT CRM</h1>
-                <p className="text-xs text-zinc-400">Вход для персонала клуба</p>
-              </div>
+        <div className="w-full max-w-sm card p-6 shadow-xl space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
+              NF
             </div>
-            <button
-              type="button"
-              onClick={() => setViewMode('client')}
-              className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-yellow-300 shrink-0"
-            >
-              Кабинет клиента
-            </button>
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold leading-tight">NOMAD Fitness CRM</h1>
+              <p className="text-xs text-zinc-400">STRONG COMMUNITY · вход для персонала</p>
+            </div>
           </div>
 
           {error && (
@@ -1155,451 +1234,649 @@ export default function App() {
 
           <form onSubmit={handleLogin} className="space-y-3.5">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Email сотрудника</label>
+              <label className="block text-xs text-zinc-400 mb-1.5">Email сотрудника</label>
               <input
                 type="email"
                 required
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="admin@nomadfitness.kz"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-yellow-400"
+                className="input"
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Пароль</label>
+              <label className="block text-xs text-zinc-400 mb-1.5">Пароль</label>
               <input
                 type="password"
                 required
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-yellow-400"
+                className="input"
               />
             </div>
-            <button
-              type="submit"
-              disabled={loginSubmitting}
-              className="w-full flex items-center justify-center gap-2 bg-yellow-400 hover:bg-yellow-300 disabled:opacity-50 text-zinc-950 font-bold py-3 rounded-xl text-sm transition"
-            >
+            <button type="submit" disabled={loginSubmitting} className="btn btn-primary w-full">
               <Lock className="w-4 h-4" />
               <span>{loginSubmitting ? 'Входим...' : 'Войти в CRM'}</span>
             </button>
           </form>
+
+          <button
+            type="button"
+            onClick={() => setViewMode('client')}
+            className="btn btn-ghost btn-sm w-full"
+          >
+            Я клиент — открыть кабинет клиента
+          </button>
         </div>
       </div>
     );
   }
 
+  const goClients = (filter) => {
+    setStatusFilter(filter);
+    setTab('clients');
+  };
+  const openPromos = () => {
+    setPtModalTab('promos');
+    setPtModalOpen(true);
+  };
+  const openTrainers = () => {
+    setPtModalTab('trainers');
+    setPtModalOpen(true);
+  };
+
+  const attention = [
+    { id: 'expiring', label: 'Истекают ≤3 дн.', n: stats.expiring, cls: 'text-amber-300' },
+    { id: 'expired', label: 'Просрочены', n: stats.expired, cls: 'text-rose-400' },
+    { id: 'inactive', label: 'Давно не были', n: stats.inactive, cls: 'text-zinc-100' },
+    { id: 'frozen', label: 'Заморожены', n: stats.frozen, cls: 'text-sky-400' },
+  ];
+
+  const tabCount = (id) => {
+    if (id === 'clients') return ` (${members.length})`;
+    if (id === 'promos') return ` (${promos.length})`;
+    return '';
+  };
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 p-4 sm:p-6 pb-24">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 pb-28 md:pb-10">
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-yellow-400 text-zinc-950 font-semibold px-4 py-3 rounded-xl shadow-lg">
+        <div className="fixed bottom-24 md:bottom-6 left-4 right-4 md:left-auto md:right-6 z-50 flex items-center gap-2 bg-yellow-400 text-zinc-950 font-bold px-4 py-3 rounded-xl shadow-lg">
           <CheckCircle2 className="w-5 h-5 shrink-0" />
           <span>{toast}</span>
         </div>
       )}
 
-      <header className="max-w-5xl mx-auto border-b border-zinc-800 pb-4 mb-6 space-y-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+      {/* ===== Шапка ===== */}
+      <header className="sticky top-0 z-30 bg-zinc-950/95 backdrop-blur border-b border-zinc-800">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-yellow-400 text-zinc-950 font-black flex items-center justify-center text-lg shrink-0">
               NF
             </div>
             <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate">NomadFiT CRM</h1>
-              <p className="text-xs text-zinc-400 truncate">
-                {session.user.email} · {isAdmin ? 'Администратор' : 'Сотрудник'}
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight leading-tight truncate">
+                NOMAD Fitness CRM
+              </h1>
+              <p className="text-[11px] sm:text-xs text-zinc-400 truncate">
+                STRONG COMMUNITY · {session.user.email}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setViewMode('client')}
-              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-yellow-300 font-semibold text-xs transition shrink-0"
-            >
-              Кабинет клиента
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsSignupOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-zinc-950 font-bold text-xs sm:text-sm transition shrink-0"
-            >
-              Регистрация клиента
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="badge badge-outline hidden sm:inline-flex uppercase tracking-wide">
+              {isAdmin ? 'Администратор' : 'Сотрудник'}
+            </span>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs transition shrink-0"
+              aria-label="Выйти"
+              className="btn btn-secondary btn-icon"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Выйти</span>
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <nav className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              setPtModalTab('promos');
-              setPtModalOpen(true);
-            }}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-amber-300 transition shrink-0"
-          >
-            Акции и сторис ({promos.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setPtModalTab('trainers');
-              setPtModalOpen(true);
-            }}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-sky-300 transition shrink-0"
-          >
-            Тренеры ({trainers.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsQuickSaleOpen(true)}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-emerald-300 transition shrink-0"
-          >
-            Продажа / Долг
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsSubsOpen(true)}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-violet-300 transition shrink-0"
-          >
-            Подписки ({subscriptions.length})
-            {stats.pastDueSubs > 0 ? ` · ${stats.pastDueSubs} ош.` : ''}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsTariffsOpen(true)}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition shrink-0"
-          >
-            Тарифы
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsImportOpen(true)}
-            className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition shrink-0"
-          >
-            Импорт
-          </button>
+        {/* Вкладки для планшета и компьютера */}
+        <nav className="hidden md:flex max-w-5xl mx-auto px-4 pb-3 gap-2 overflow-x-auto no-scrollbar">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`tab ${tab === t.id ? 'tab-active' : ''}`}
+            >
+              {t.label}
+              {tabCount(t.id)}
+            </button>
+          ))}
         </nav>
       </header>
 
-      <section className="max-w-5xl mx-auto grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800">
-          <Users className="w-5 h-5 text-yellow-400 mb-2" />
-          <div className="text-2xl font-bold">{stats.active}</div>
-          <div className="text-xs text-zinc-400">Активных из {members.length}</div>
+      <div className="max-w-5xl mx-auto px-4 pt-4 space-y-5">
+        {/* ===== Быстрые действия (на любой вкладке) ===== */}
+        <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
+          <button type="button" onClick={() => setIsSignupOpen(true)} className="btn btn-primary">
+            <Plus className="w-4 h-4" />
+            <span>Регистрация клиента</span>
+          </button>
+          <button type="button" onClick={() => setIsQuickSaleOpen(true)} className="btn btn-secondary">
+            Продажа / Долг
+          </button>
+          <button type="button" onClick={() => setViewMode('client')} className="btn btn-secondary">
+            Кабинет клиента
+          </button>
+          <button type="button" onClick={() => setIsImportOpen(true)} className="btn btn-secondary">
+            Импорт базы
+          </button>
         </div>
 
-        <div
-          onClick={() => setIsReportOpen(true)}
-          className="p-4 rounded-2xl bg-zinc-900 hover:border-zinc-700 border border-zinc-800 cursor-pointer transition"
-        >
-          <CalendarCheck className="w-5 h-5 text-emerald-400 mb-2" />
-          <div className="text-2xl font-bold">{todayVisits}</div>
-          <div className="text-xs text-zinc-400">Посещений сегодня</div>
-        </div>
-
-        <div
-          onClick={() => setIsReportOpen(true)}
-          className="p-4 rounded-2xl bg-zinc-900 hover:border-zinc-700 border border-zinc-800 cursor-pointer transition"
-        >
-          <CreditCard className="w-5 h-5 text-sky-400 mb-2" />
-          <div className="text-2xl font-bold">{todayRevenue.toLocaleString('ru-RU')} ₸</div>
-          <div className="text-xs text-zinc-400">Касса за сегодня</div>
-        </div>
-
-        <div
-          onClick={() => setIsReportOpen(true)}
-          className="p-4 rounded-2xl bg-zinc-900 hover:border-yellow-400/50 border border-zinc-800 cursor-pointer transition"
-        >
-          <Wallet className="w-5 h-5 text-amber-400 mb-2" />
-          <div className="text-2xl font-bold">
-            {isAdmin ? `${monthTotal.toLocaleString('ru-RU')} ₸` : 'Скрыто'}
+        {error && (
+          <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button type="button" onClick={() => setError('')} className="btn btn-danger btn-sm">
+              Закрыть
+            </button>
           </div>
-          <div className="text-xs text-yellow-400/90">
-            {isAdmin ? 'За месяц · Отчёт →' : 'Отчёт по смене →'}
-          </div>
-        </div>
-      </section>
+        )}
 
-      <section className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
-        <div
-          onClick={() => {
-            setPtModalTab('promos');
-            setPtModalOpen(true);
-          }}
-          className="p-4 rounded-2xl bg-zinc-900/90 hover:border-amber-400/40 border border-zinc-800 cursor-pointer transition space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-amber-300">
-              Лента акций и сторис партнёров ({promos.length})
-            </span>
-            <span className="text-[11px] text-zinc-400 shrink-0">Открыть ленту →</span>
-          </div>
+        {/* ===================== ОБЗОР ===================== */}
+        {tab === 'overview' && (
+          <div className="space-y-5">
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <Kpi
+                value={stats.active}
+                label={`Активных абонементов из ${members.length}`}
+                onClick={() => goClients('active')}
+              />
+              <Kpi
+                value={todayVisits}
+                label="Посещений зала сегодня"
+                onClick={() => setIsReportOpen(true)}
+              />
+              <Kpi
+                value={`${todayRevenue.toLocaleString('ru-RU')} ₸`}
+                label="Касса за сегодня"
+                accent
+                onClick={() => setIsReportOpen(true)}
+              />
+              <Kpi
+                value={isAdmin ? `${monthTotal.toLocaleString('ru-RU')} ₸` : 'Скрыто'}
+                label="Выручка за месяц"
+                hint={isAdmin ? 'Открыть финансовый отчёт →' : 'Отчёт по смене →'}
+                onClick={() => setIsReportOpen(true)}
+              />
+            </section>
 
-          {promos.length === 0 ? (
-            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить акцию или сторис партнёра</div>
-          ) : (
-            <div className="space-y-2">
-              {promos.slice(0, 2).map((p) => (
-                <div
-                  key={p.id}
-                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs"
+            <section>
+              <SectionHead title="Требуют внимания" sub="Нажмите, чтобы открыть список клиентов" />
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {attention.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => goClients(a.id)}
+                    className="card card-hover p-3.5 text-left"
+                  >
+                    <div className={`text-2xl font-black ${a.cls}`}>{a.n}</div>
+                    <div className="text-xs text-zinc-400 mt-0.5">{a.label}</div>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {stats.followUp.length > 0 && (
+              <section>
+                <SectionHead
+                  title={`Напомнить о продлении (${stats.followUp.length})`}
+                  sub="Истекающие и недавно просроченные абонементы"
+                />
+                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 md:mx-0 md:px-0">
+                  {stats.followUp.map(({ member, ms, meta }) => {
+                    const wa = String(member.phone || '').replace(/\D/g, '');
+                    return (
+                      <div
+                        key={member.id}
+                        className="card shrink-0 w-[240px] p-3.5 space-y-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMemberId(member.id)}
+                          className="text-left w-full"
+                        >
+                          <div className="font-bold text-sm truncate">{member.full_name}</div>
+                          <div className="text-xs text-amber-300 mt-0.5">
+                            {meta.label} · до {ms?.end_date}
+                          </div>
+                        </button>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMemberId(member.id)}
+                            className="btn btn-primary btn-sm flex-1"
+                          >
+                            Продлить
+                          </button>
+                          {wa && (
+                            <a
+                              href={`https://wa.me/${wa}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label="Написать в WhatsApp"
+                              className="btn btn-secondary btn-sm btn-icon text-emerald-400"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section>
+              <button
+                type="button"
+                onClick={() => setIsSubsOpen(true)}
+                className="card card-hover w-full p-4 flex items-center justify-between gap-3 text-left"
+              >
+                <div>
+                  <div className="text-sm font-bold">Подписки ({subscriptions.length})</div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    Автоплатежи и рассрочки клиентов
+                  </div>
+                </div>
+                {stats.pastDueSubs > 0 ? (
+                  <span className="badge bg-rose-500/10 text-rose-400 border-rose-500/30">
+                    Ошибок оплаты: {stats.pastDueSubs}
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-yellow-400">Открыть →</span>
+                )}
+              </button>
+            </section>
+          </div>
+        )}
+
+        {/* ===================== КЛИЕНТЫ ===================== */}
+        {tab === 'clients' && (
+          <section className="space-y-3">
+            <SectionHead
+              title={`База клиентов клуба (${members.length})`}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setIsSignupOpen(true)}
+                  className="btn btn-primary btn-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-zinc-100 truncate">
-                      {p.kind === 'partner' && p.partner_name ? `${p.partner_name}: ` : ''}
-                      {p.title}
+                  <Plus className="w-4 h-4" />
+                  <span>Новый клиент</span>
+                </button>
+              }
+            />
+
+            <div className="relative">
+              <Search className="w-5 h-5 text-zinc-500 absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Поиск по ФИО, телефону или заметке"
+                className="input pl-12"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
+              {[
+                { id: 'all', label: `Все (${members.length})` },
+                { id: 'active', label: `Активные (${stats.active})` },
+                { id: 'expiring', label: `Истекают ≤3 дн. (${stats.expiring})` },
+                { id: 'inactive', label: `Давно не были (${stats.inactive})` },
+                { id: 'frozen', label: `Заморозка (${stats.frozen})` },
+                { id: 'expired', label: `Просрочены (${stats.expired})` },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setStatusFilter(f.id)}
+                  className={`chip ${statusFilter === f.id ? 'chip-active' : ''}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {loading ? (
+              <div className="text-center py-12 text-zinc-500 text-sm">Загрузка базы клиентов...</div>
+            ) : filteredMembers.length === 0 ? (
+              <EmptyState text="По выбранному фильтру клиентов нет." />
+            ) : (
+              <div className="space-y-2.5">
+                {filteredMembers.map((member) => {
+                  const ms = getActiveMembership(member);
+                  const meta = getMembershipMeta(ms);
+                  const memberSub = subscriptions.find(
+                    (s) => s.member_id === member.id && (s.status === 'active' || s.status === 'past_due')
+                  );
+                  const lastVisit = fmtShortDate(lastVisitByMember[member.id]);
+
+                  let actionBtn;
+                  if (meta.key === 'frozen') {
+                    actionBtn = (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMemberId(member.id);
+                        }}
+                        className="btn btn-secondary w-full sm:w-auto"
+                      >
+                        Разморозить
+                      </button>
+                    );
+                  } else if (meta.key === 'expired') {
+                    actionBtn = (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMemberId(member.id);
+                        }}
+                        className="btn btn-outline w-full sm:w-auto"
+                      >
+                        Принять оплату
+                      </button>
+                    );
+                  } else {
+                    actionBtn = (
+                      <button
+                        type="button"
+                        onClick={(e) => handleCheckIn(member, e)}
+                        className="btn btn-primary w-full sm:w-auto"
+                      >
+                        Отметить вход
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={member.id}
+                      onClick={() => setSelectedMemberId(member.id)}
+                      className="card card-hover p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full bg-zinc-950 border border-zinc-800 text-yellow-400 font-black text-sm flex items-center justify-center shrink-0">
+                          {initialsOf(member.full_name)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-base leading-tight">{member.full_name}</span>
+                            <span className={`badge ${meta.cls}`}>{meta.label}</span>
+                            {memberSub && (
+                              <span
+                                className={`badge ${
+                                  memberSub.status === 'past_due'
+                                    ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                    : 'badge-outline'
+                                }`}
+                              >
+                                Подписка {memberSub.completed_cycles}/{memberSub.total_cycles}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-x-4 gap-y-1 text-xs text-zinc-400 mt-1.5 flex-wrap">
+                            <span className="flex items-center gap-1">
+                              <Phone className="w-3.5 h-3.5 shrink-0" />
+                              {member.phone}
+                            </span>
+                            {ms && (
+                              <>
+                                <span>
+                                  Тариф: <strong className="text-zinc-200">{ms.plan_name}</strong>
+                                </span>
+                                <span>
+                                  До: <strong className="text-zinc-200">{ms.end_date}</strong>
+                                </span>
+                                {ms.remaining_visits !== null && (
+                                  <span>
+                                    Визитов: <strong className="text-yellow-400">{ms.remaining_visits}</strong>
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            {lastVisit && <span>Был: {lastVisit}</span>}
+                            {member.notes && (
+                              <span className="flex items-center gap-1 text-yellow-300/80">
+                                <StickyNote className="w-3 h-3 shrink-0" />
+                                {member.notes}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {actionBtn}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ===================== РЕКЛАМА И ПАРТНЁРЫ ===================== */}
+        {tab === 'promos' && (
+          <section className="space-y-4">
+            <SectionHead
+              title="Акции клуба и партнёры"
+              sub="Отображается в личном кабинете всех держателей карт NOMAD"
+              action={
+                <button type="button" onClick={openPromos} className="btn btn-primary btn-sm">
+                  <Plus className="w-4 h-4" />
+                  <span>Добавить сторис / пост</span>
+                </button>
+              }
+            />
+
+            <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
+              <StoryBubble label="Создать" dashed onClick={openPromos}>
+                <Plus className="w-5 h-5" />
+              </StoryBubble>
+              {promos.map((p) => (
+                <StoryBubble
+                  key={p.id}
+                  label={p.partner_name || p.title}
+                  onClick={openPromos}
+                >
+                  {initialsOf(p.partner_name || p.title)}
+                </StoryBubble>
+              ))}
+            </div>
+
+            {promos.length === 0 ? (
+              <EmptyState text="Пока нет акций и сторис. Добавьте первую публикацию.">
+                <button type="button" onClick={openPromos} className="btn btn-primary">
+                  <Plus className="w-4 h-4" />
+                  <span>Добавить сторис / пост</span>
+                </button>
+              </EmptyState>
+            ) : (
+              <div className="space-y-3">
+                {promos.map((p) => (
+                  <article key={p.id} className="card p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs text-zinc-400 truncate">
+                        <span className="font-bold text-zinc-100">
+                          {p.kind === 'partner' && p.partner_name
+                            ? `Партнёр: ${p.partner_name}`
+                            : 'NOMAD Fitness'}
+                        </span>
+                        {p.created_at && <> · {fmtShortDate(p.created_at)}</>}
+                      </div>
+                      {p.badge && <span className="badge badge-accent shrink-0">{p.badge}</span>}
+                    </div>
+                    <div className="rounded-xl bg-zinc-950 border-l-4 border-yellow-400 p-3.5">
+                      <div className="font-bold text-yellow-400 text-sm">{p.title}</div>
+                      {p.description && (
+                        <p className="text-sm text-zinc-300 mt-1 whitespace-pre-line">{p.description}</p>
+                      )}
                     </div>
                     {p.instagram_url && (
                       <a
                         href={p.instagram_url}
                         target="_blank"
                         rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 text-[11px] text-pink-400 hover:underline mt-0.5"
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-yellow-400 hover:underline"
                       >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Instagram</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Открыть в Instagram →</span>
                       </a>
                     )}
-                  </div>
-                  {p.badge && (
-                    <span className="px-2 py-0.5 rounded-lg bg-yellow-400/15 text-yellow-300 text-[11px] font-bold shrink-0">
-                      {p.badge}
-                    </span>
-                  )}
+                  </article>
+                ))}
+                <button type="button" onClick={openPromos} className="btn btn-secondary w-full">
+                  Редактировать акции и сторис
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ===================== МАГАЗИН И БАР ===================== */}
+        {tab === 'shop' && (
+          <section className="space-y-4">
+            <SectionHead
+              title="Магазин и фитнес-бар NOMAD"
+              sub="Витрина с КБЖУ, остатками и ценами"
+            />
+            <EmptyState text="Витрина товаров с КБЖУ и остатками появится на этапе 4. Пока продажу и запись в долг можно оформить здесь:">
+              <button
+                type="button"
+                onClick={() => setIsQuickSaleOpen(true)}
+                className="btn btn-primary"
+              >
+                Продажа / Долг
+              </button>
+            </EmptyState>
+          </section>
+        )}
+
+        {/* ===================== ТРЕНЕРЫ И ТАРИФЫ ===================== */}
+        {tab === 'team' && (
+          <div className="space-y-6">
+            <section className="space-y-3">
+              <SectionHead
+                title={`Тренеры (${trainers.length})`}
+                sub="Цены, свободные окна и запись клиентов"
+                action={
+                  <button type="button" onClick={openTrainers} className="btn btn-primary btn-sm">
+                    <Plus className="w-4 h-4" />
+                    <span>Тренеры и запись</span>
+                  </button>
+                }
+              />
+              {trainers.length === 0 ? (
+                <EmptyState text="Тренеры пока не добавлены.">
+                  <button type="button" onClick={openTrainers} className="btn btn-primary">
+                    Добавить тренера
+                  </button>
+                </EmptyState>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {trainers.map((tr) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={openTrainers}
+                      className="card card-hover p-4 flex items-center justify-between gap-3 text-left"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full bg-zinc-950 border border-zinc-800 text-yellow-400 font-black text-sm flex items-center justify-center shrink-0">
+                          {initialsOf(tr.full_name)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm truncate">{tr.full_name}</div>
+                          {tr.available_slots && (
+                            <div className="text-xs text-emerald-400 truncate">{tr.available_slots}</div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-black text-yellow-400">
+                          {Number(tr.price_single || 0).toLocaleString('ru-RU')} ₸
+                        </div>
+                        <div className="text-[11px] text-zinc-500">разовая</div>
+                      </div>
+                    </button>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+              )}
+            </section>
 
-        <div
-          onClick={() => {
-            setPtModalTab('trainers');
-            setPtModalOpen(true);
-          }}
-          className="p-4 rounded-2xl bg-zinc-900/90 hover:border-sky-400/40 border border-zinc-800 cursor-pointer transition space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-sky-300">
-              Тренеры, цены и окна ({trainers.length})
-            </span>
-            <span className="text-[11px] text-zinc-400 shrink-0">Записать →</span>
-          </div>
-
-          {trainers.length === 0 ? (
-            <div className="text-xs text-zinc-500">Нажмите, чтобы добавить тренеров и доступное время</div>
-          ) : (
-            <div className="space-y-2">
-              {trainers.slice(0, 2).map((tr) => (
-                <div
-                  key={tr.id}
-                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs"
+            <section className="space-y-3">
+              <SectionHead title="Тарифы и подписки" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsTariffsOpen(true)}
+                  className="card card-hover p-4 text-left"
                 >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-zinc-100 truncate">{tr.full_name}</div>
-                    {tr.available_slots && (
-                      <div className="text-[11px] text-emerald-300/90 truncate">{tr.available_slots}</div>
+                  <div className="text-sm font-bold">Тарифы ({tariffs.length})</div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    {isAdmin ? 'Цены и условия абонементов' : 'Просмотр цен и условий'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSubsOpen(true)}
+                  className="card card-hover p-4 text-left"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm font-bold">Подписки ({subscriptions.length})</div>
+                    {stats.pastDueSubs > 0 && (
+                      <span className="badge bg-rose-500/10 text-rose-400 border-rose-500/30">
+                        {stats.pastDueSubs} ош.
+                      </span>
                     )}
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className="font-bold text-yellow-400">
-                      {Number(tr.price_single || 0).toLocaleString('ru-RU')} ₸
-                    </div>
-                    <div className="text-[10px] text-zinc-500">разовая</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {error && (
-        <div className="max-w-5xl mx-auto mb-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-5 h-5 shrink-0" />
-            <span>{error}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setError('')}
-            className="px-2 py-1 rounded bg-rose-500/20 text-xs text-rose-200 shrink-0"
-          >
-            Закрыть
-          </button>
-        </div>
-      )}
-
-      {stats.followUp.length > 0 && (
-        <section className="max-w-5xl mx-auto mb-5 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/25">
-          <div className="text-xs font-bold text-amber-300 mb-2.5">
-            Напомнить о продлении ({stats.followUp.length})
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {stats.followUp.map(({ member, ms, meta }) => {
-              const wa = String(member.phone || '').replace(/\D/g, '');
-              return (
-                <div
-                  key={member.id}
-                  onClick={() => setSelectedMemberId(member.id)}
-                  className="shrink-0 p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-amber-400/50 cursor-pointer min-w-[210px]"
-                >
-                  <div className="text-xs font-semibold text-zinc-100 truncate">{member.full_name}</div>
-                  <div className="text-[11px] text-amber-300 mt-0.5">
-                    {meta.label} · до {ms?.end_date}
-                  </div>
-                  {wa && (
-                    <a
-                      href={`https://wa.me/${wa}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center gap-1 text-[11px] text-emerald-400 mt-1.5 hover:underline"
-                    >
-                      <MessageCircle className="w-3 h-3" />
-                      <span>Написать в WhatsApp</span>
-                    </a>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      <main className="max-w-5xl mx-auto">
-        <div className="relative mb-3">
-          <Search className="w-5 h-5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Поиск по имени, телефону или заметке..."
-            className="w-full bg-zinc-900 border border-zinc-800 focus:border-yellow-400 rounded-xl pl-11 pr-4 py-3 text-sm outline-none transition"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-3">
-          {[
-            { id: 'all', label: `Все (${members.length})` },
-            { id: 'active', label: `Активные (${stats.active})` },
-            { id: 'expiring', label: `Истекают ≤3 дн. (${stats.expiring})` },
-            { id: 'inactive', label: `Давно не были ≥10 дн. (${stats.inactive})` },
-            { id: 'frozen', label: `Заморожены (${stats.frozen})` },
-            { id: 'expired', label: `Просрочены (${stats.expired})` },
-          ].map((tabItem) => (
-            <button
-              key={tabItem.id}
-              type="button"
-              onClick={() => setStatusFilter(tabItem.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap border transition shrink-0 ${
-                statusFilter === tabItem.id
-                  ? 'bg-yellow-400 text-zinc-950 border-yellow-400 font-semibold'
-                  : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-700'
-              }`}
-            >
-              {tabItem.label}
-            </button>
-          ))}
-        </div>
-
-        {loading ? (
-          <div className="text-center py-12 text-zinc-500 text-sm">Загрузка базы клиентов...</div>
-        ) : filteredMembers.length === 0 ? (
-          <div className="text-center py-12 rounded-2xl bg-zinc-900/50 border border-zinc-800/80 text-zinc-400 text-sm">
-            По выбранному фильтру клиентов нет.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredMembers.map((member) => {
-              const ms = getActiveMembership(member);
-              const meta = getMembershipMeta(ms);
-              const memberSub = subscriptions.find(
-                (s) => s.member_id === member.id && (s.status === 'active' || s.status === 'past_due')
-              );
-              return (
-                <div
-                  key={member.id}
-                  onClick={() => setSelectedMemberId(member.id)}
-                  className="p-4 rounded-2xl bg-zinc-900 hover:bg-zinc-900/80 border border-zinc-800 hover:border-zinc-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer transition"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="font-semibold text-base">{member.full_name}</span>
-                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${meta.cls}`}>
-                        {meta.label}
-                      </span>
-                      {memberSub && (
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                            memberSub.status === 'past_due'
-                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                              : 'bg-violet-500/15 text-violet-300 border-violet-500/30'
-                          }`}
-                        >
-                          Подписка {memberSub.completed_cycles}/{memberSub.total_cycles}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-4 text-xs text-zinc-400 mt-1.5 flex-wrap">
-                      <span className="flex items-center gap-1">
-                        <Phone className="w-3.5 h-3.5 shrink-0" />
-                        {member.phone}
-                      </span>
-                      {ms && (
-                        <>
-                          <span>
-                            Тариф: <strong className="text-zinc-200">{ms.plan_name}</strong>
-                          </span>
-                          <span>
-                            До: <strong className="text-zinc-200">{ms.end_date}</strong>
-                          </span>
-                          {ms.remaining_visits !== null && (
-                            <span>
-                              Визитов: <strong className="text-yellow-400">{ms.remaining_visits}</strong>
-                            </span>
-                          )}
-                        </>
-                      )}
-                      {member.notes && (
-                        <span className="flex items-center gap-1 text-yellow-300/80">
-                          <StickyNote className="w-3 h-3 shrink-0" />
-                          {member.notes}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => handleCheckIn(member, e)}
-                    className="self-start sm:self-center px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-sm font-medium transition shrink-0"
-                  >
-                    Отметить визит
-                  </button>
-                </div>
-              );
-            })}
+                  <div className="text-xs text-zinc-400 mt-0.5">Автоплатежи и рассрочки</div>
+                </button>
+              </div>
+            </section>
           </div>
         )}
-      </main>
+      </div>
+
+      {/* ===== Нижняя навигация (телефон) ===== */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-zinc-950/95 backdrop-blur border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
+        <div className="grid grid-cols-5">
+          {TABS.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-semibold transition ${
+                  active ? 'text-yellow-400' : 'text-zinc-500'
+                }`}
+              >
+                {active && <span className="absolute top-0 inset-x-5 h-0.5 rounded-full bg-yellow-400" />}
+                <t.Icon className="w-5 h-5" />
+                <span>{t.short}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <ClientSignupModal
         isOpen={isSignupOpen}

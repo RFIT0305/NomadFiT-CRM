@@ -1,3 +1,126 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ============================================================
+   NOMAD Fitness • дизайн-система (этап 1)
+   Цвета zinc-950/900/800 переопределены в tailwind.config.js,
+   поэтому старые окна автоматически получают новую палитру.
+   ============================================================ */
+
+:root {
+  --bg-canvas: #0b0c0e;
+  --bg-surface: #14161b;
+  --border-subtle: #23262f;
+  --accent-nomad: #facc15;
+  --status-ok: #22c55e;
+  --status-debt: #ef4444;
+  --status-freeze: #38bdf8;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+  body {
+    @apply bg-zinc-950 text-zinc-100 antialiased;
+    font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  /* ---------- Кнопки ---------- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold
+      whitespace-nowrap shrink-0 transition select-none
+      active:scale-[0.97] disabled:opacity-50 disabled:pointer-events-none;
+    min-height: 44px;
+  }
+  .btn-sm {
+    @apply px-3 text-xs;
+    min-height: 36px;
+  }
+  .btn-primary {
+    @apply bg-yellow-400 text-zinc-950 hover:bg-yellow-300;
+  }
+  .btn-secondary {
+    @apply bg-zinc-900 text-zinc-100 border border-zinc-800 hover:bg-zinc-800 hover:border-zinc-700;
+  }
+  .btn-outline {
+    @apply bg-transparent text-yellow-400 border border-yellow-400 hover:bg-yellow-400/10;
+  }
+  .btn-ghost {
+    @apply bg-transparent text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100;
+  }
+  .btn-danger {
+    @apply bg-rose-500/10 text-rose-400 border border-rose-500/30 hover:bg-rose-500/20;
+  }
+  .btn-icon {
+    @apply px-0;
+    min-width: 44px;
+  }
+
+  /* ---------- Карточки ---------- */
+  .card {
+    @apply rounded-2xl bg-zinc-900 border border-zinc-800;
+  }
+  .card-hover {
+    @apply transition hover:border-yellow-400/50 cursor-pointer active:scale-[0.99];
+  }
+
+  /* ---------- Поля ввода ---------- */
+  .input {
+    @apply w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 text-sm text-zinc-100
+      outline-none transition placeholder:text-zinc-500 focus:border-yellow-400;
+    min-height: 48px;
+  }
+
+  /* ---------- Вкладки и фильтры ---------- */
+  .tab {
+    @apply px-4 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 transition
+      bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-700;
+    min-height: 40px;
+  }
+  .tab-active {
+    @apply bg-transparent border-yellow-400 text-yellow-400 hover:border-yellow-400;
+  }
+  .chip {
+    @apply px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition
+      bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-zinc-700;
+    min-height: 36px;
+  }
+  .chip-active {
+    @apply bg-yellow-400 border-yellow-400 text-zinc-950 hover:border-yellow-400;
+  }
+
+  /* ---------- Бейджи ---------- */
+  .badge {
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border;
+  }
+  .badge-accent {
+    @apply bg-yellow-400 text-zinc-950 border-yellow-400 font-extrabold;
+  }
+  .badge-outline {
+    @apply bg-transparent text-yellow-400 border-yellow-400;
+  }
+
+  /* ---------- Заголовок секции ---------- */
+  .section-title {
+    @apply text-base font-extrabold tracking-tight;
+  }
+  .section-bar {
+    @apply border-b-2 border-yellow-400 pb-2;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
