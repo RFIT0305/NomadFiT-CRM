@@ -1889,6 +1889,10 @@ export default function App() {
         }}
         onError={setError}
         onReceipt={setActiveReceipt}
+        onOpenMember={(id) => {
+          setIsSignupOpen(false);
+          setSelectedMemberId(id);
+        }}
       />
 
       <QuickSaleModal
@@ -1901,6 +1905,10 @@ export default function App() {
         }}
         onError={setError}
         onReceipt={setActiveReceipt}
+        onOpenMember={(id) => {
+          setIsQuickSaleOpen(false);
+          setSelectedMemberId(id);
+        }}
       />
 
       <PromosAndTrainersModal
