@@ -4,16 +4,18 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity, AlertCircle, Award, Calendar, Camera, Check, CheckCircle2, ChevronRight,
   Clock, Coffee, Coins, CreditCard, Gift, Handshake, Lightbulb,
-  Minus, MoreHorizontal, Plus, QrCode, ScanLine, Snowflake, Store, Target, Trophy,
+  Minus, MoreHorizontal, Plus, QrCode, ScanLine, Snowflake, Store, Target, Trash2, Trophy,
   Users, Wallet,
 } from 'lucide-react';
-import { getDb, subscribe } from '../lib/mockdb';
+import { getDb, subscribe, updateDb } from '../lib/mockdb';
 import {
   addIdeaBook, createBarOrder, listBarOrders, listChallenges, listContracts,
-  listIdeasBook, listPartners, listScans, patchMember,
+  listIdeasBook, listPartners, listScans, patchMember, setBarOrderStatus,
 } from '../lib/api';
 import { COIN_RULES, COIN_SHOP, coinsSummary, rankOf, spendCoins } from '../lib/coins';
 import { Card, Empty, Field, ListRow, Money, StatusBadge, inputCls } from '../components/ui';
+import StoryViewer, { StoriesStrip } from '../components/StoryViewer.jsx';
+import { listActiveStories, markStoryView, markStoryClick } from '../lib/stories.js';
 
 /* ---------- реактивность: перерисовка при изменениях mockdb + тик для таймера ожидания ---------- */
 function useDbTick() {
@@ -100,6 +102,7 @@ const ORDER_META = {
   queued: { kind: 'freeze', label: 'В очереди' },
   cooking: { kind: 'nc', label: 'Готовится' },
   done: { kind: 'ok', label: 'Готов' },
+  cancelled: { kind: 'muted', label: 'Отменён' },
 };
 
 const IDEA_META = {
@@ -133,6 +136,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
   const [idea, setIdea] = useState('');
   const [slots, setSlots] = useState({}); // contractId -> слот
   const [booked, setBooked] = useState({}); // contractId -> слот (подтверждение)
+  const [storyView, setStoryView] = useState(null); // { stories, startIndex } для StoryViewer
 
   const db = getDb();
   const m = db.members.find((x) => x.id === member?.id) || member;
@@ -146,6 +150,16 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
   }
 
   const showInfo = (ok, text) => setInfo({ ok, text });
+
+  /* ---------- истории (Stories) ---------- */
+  const activeStories = listActiveStories() || [];
+
+  // StoriesStrip вызывает onOpen с индексом истории; просмотры/клики
+  // (markStoryView / markStoryClick) фиксируются внутри StoryViewer
+  const openStoryViewer = (startIndex) => {
+    if (!activeStories.length) return;
+    setStoryView({ stories: activeStories, startIndex: Number(startIndex) || 0 });
+  };
 
   /* ---------- вкладка «Карта» ---------- */
   const rank = rankOf(m);
@@ -219,6 +233,12 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
     }
   };
 
+  const cancelOrder = (o) => {
+    if (!window.confirm(`Отменить предзаказ ${o.code}?`)) return;
+    setBarOrderStatus(o.id, 'cancelled');
+    showInfo(true, `Предзаказ ${o.code} отменён`);
+  };
+
   /* ---------- вкладка «Ещё» ---------- */
   const contracts = listContracts();
   const ideasBook = listIdeasBook();
@@ -234,6 +254,15 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
     addIdeaBook(m.id, text);
     setIdea('');
     showInfo(true, 'Идея добавлена в книгу — спасибо!');
+  };
+
+  const deleteIdea = (ib) => {
+    if (!window.confirm('Удалить свою идею?')) return;
+    updateDb((d) => {
+      d.ideasBook = d.ideasBook.filter((x) => x.id !== ib.id);
+      return d;
+    });
+    showInfo(true, 'Идея удалена');
   };
 
   const bookTrainer = (c) => {
@@ -256,15 +285,24 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
       {/* шапка */}
       <header className="px-4 pt-4 pb-2">
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-yellow-400">
               NOMAD · Резидент
             </div>
             <h1 className="text-lg font-extrabold truncate">{m.name}</h1>
           </div>
-          <StatusBadge kind={st.kind}>{st.label}</StatusBadge>
+          <StatusBadge kind={st.kind}>
+            <span className="whitespace-nowrap">{st.label}</span>
+          </StatusBadge>
         </div>
       </header>
+
+      {/* лента сторис: показываем только при наличии активных */}
+      {activeStories.length > 0 && (
+        <div className="px-4 pb-1">
+          <StoriesStrip stories={activeStories} viewerId={m.id} onOpen={openStoryViewer} />
+        </div>
+      )}
 
       {/* вкладки */}
       <nav className="sticky top-0 z-20 bg-zinc-950/95 backdrop-blur px-4 py-2">
@@ -306,15 +344,19 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
           <>
             <Card accent>
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-[11px] text-zinc-400">Цифровая карта резидента</div>
                   <div className="text-xl font-extrabold truncate">{m.name}</div>
-                  <div className="text-sm text-zinc-400 mt-0.5">Карта {m.cardNo}</div>
+                  <div className="text-sm text-zinc-400 mt-0.5 truncate">Карта {m.cardNo}</div>
                 </div>
-                <div className={`text-right ${rank.color}`}>
+                <div className={`text-right shrink-0 min-w-0 max-w-[48%] ${rank.color}`}>
                   <Award size={18} className="ml-auto opacity-80" />
-                  <div className="text-sm font-extrabold mt-0.5">{rank.label}</div>
-                  <div className="text-[10px] text-zinc-500">{rank.perks}</div>
+                  <div className="text-sm font-extrabold mt-0.5 whitespace-nowrap truncate" title={rank.label}>
+                    {rank.label}
+                  </div>
+                  <div className="text-[10px] text-zinc-400 truncate" title={rank.perks}>
+                    {rank.perks}
+                  </div>
                 </div>
               </div>
 
@@ -375,7 +417,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                   Запросить заморозку
                 </button>
               </div>
-              <p className="mt-2 text-[11px] text-zinc-500">
+              <p className="mt-2 text-[11px] text-zinc-400">
                 Запрос уходит на ресепшен: +7 дней к текущей заморозке
               </p>
             </Card>
@@ -412,7 +454,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                   style={{ width: `${load}%` }}
                 />
               </div>
-              <div className="flex justify-between mt-1.5 text-[10px] text-zinc-500">
+              <div className="flex justify-between mt-1.5 text-[10px] text-zinc-400">
                 <span>Тихо</span>
                 <span>Пик 62% · 16:00–21:00</span>
               </div>
@@ -437,19 +479,22 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
               </div>
 
               <div className="mt-4">
-                <div className="flex items-center justify-between text-xs text-zinc-400">
-                  <span>
-                    Ранг <b className={`font-extrabold ${summary.rank.color}`}>{summary.rank.label}</b>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-zinc-400">
+                  <span className="min-w-0">
+                    Ранг{' '}
+                    <b className={`font-extrabold whitespace-nowrap ${summary.rank.color}`}>
+                      {summary.rank.label}
+                    </b>
                   </span>
                   {summary.nextRank ? (
-                    <span>
-                      до <b className="text-zinc-200">{summary.nextRank.label}</b>:{' '}
-                      <b className="text-yellow-400 tabular-nums">
+                    <span className="min-w-0 truncate">
+                      до <b className="text-zinc-200 whitespace-nowrap">{summary.nextRank.label}</b>:{' '}
+                      <b className="text-yellow-400 tabular-nums whitespace-nowrap">
                         {(summary.nextRank.min - summary.earned).toLocaleString('ru-RU')} NC
                       </b>
                     </span>
                   ) : (
-                    <span className="text-purple-400 font-semibold">Максимальный ранг</span>
+                    <span className="text-purple-400 font-semibold whitespace-nowrap">Максимальный ранг</span>
                   )}
                 </div>
                 <div className="h-2 rounded-full bg-zinc-800 overflow-hidden mt-2">
@@ -458,7 +503,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                     style={{ width: `${summary.progress}%` }}
                   />
                 </div>
-                <div className="flex justify-between mt-1.5 text-[10px] text-zinc-500">
+                <div className="flex justify-between mt-1.5 text-[10px] text-zinc-400">
                   <span>Заработано за всё время: {summary.earned.toLocaleString('ru-RU')} NC</span>
                   <span>{summary.progress}%</span>
                 </div>
@@ -517,7 +562,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                           <div className="text-xs font-bold truncate">
                             {rule ? rule.label : l.note || 'Операция'}
                           </div>
-                          <div className="text-[10px] text-zinc-500">{fmtDate(l.date)}</div>
+                          <div className="text-[10px] text-zinc-400">{fmtDate(l.date)}</div>
                         </div>
                         <div
                           className={`text-sm font-extrabold tabular-nums shrink-0 ${
@@ -593,7 +638,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                         ].map((cell) => (
                           <div key={cell.label} className="text-center">
                             <div className={`text-sm font-extrabold tabular-nums ${cell.tone}`}>{cell.val}</div>
-                            <div className="text-[10px] text-zinc-500">{cell.label}</div>
+                            <div className="text-[10px] text-zinc-400">{cell.label}</div>
                           </div>
                         ))}
                       </div>
@@ -614,7 +659,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
               </Field>
               <button type="button" className="btn btn-primary w-full mt-3" onClick={bookScan}>
                 <Check size={16} />
-                Записаться на замер
+                Записаться
               </button>
               {scanBooked && (
                 <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-sm text-emerald-400">
@@ -629,58 +674,70 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
         {tab === 'bar' && (
           <>
             <Card title="Меню бара" sub="Предзаказ с оплатой NC">
-              <div className="space-y-2">
-                {recipes.map((r) => {
-                  const qty = Number(cart[r.id]) || 0;
-                  return (
-                    <div
-                      key={r.id}
-                      className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-                    >
-                      <div className="h-9 w-9 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
-                        <Coffee size={16} className="text-yellow-400" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold truncate">{r.name}</div>
-                        <div className="text-[11px] text-yellow-400 font-semibold tabular-nums">
-                          <Money value={r.price} />
+              {recipes.length === 0 ? (
+                <Empty text="Меню бара пока пустое">
+                  <span className="text-[11px] text-zinc-400">
+                    Техкарты настраиваются в разделе «Склад»
+                  </span>
+                </Empty>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    {recipes.map((r) => {
+                      const qty = Number(cart[r.id]) || 0;
+                      return (
+                        <div
+                          key={r.id}
+                          className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
+                        >
+                          <div className="h-9 w-9 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
+                            <Coffee size={16} className="text-yellow-400" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold truncate">{r.name}</div>
+                            <div className="text-[11px] text-yellow-400 font-semibold tabular-nums">
+                              <Money value={r.price} />
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm btn-icon"
+                              style={{ minWidth: 36, minHeight: 36 }}
+                              onClick={() => bumpCart(r.id, -1)}
+                              disabled={qty === 0}
+                            >
+                              <Minus size={14} />
+                            </button>
+                            <span className="w-6 text-center text-sm font-extrabold tabular-nums">{qty}</span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm btn-icon"
+                              style={{ minWidth: 36, minHeight: 36 }}
+                              onClick={() => bumpCart(r.id, 1)}
+                            >
+                              <Plus size={14} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm btn-icon"
-                          style={{ minWidth: 36, minHeight: 36 }}
-                          onClick={() => bumpCart(r.id, -1)}
-                          disabled={qty === 0}
-                        >
-                          <Minus size={14} />
-                        </button>
-                        <span className="w-6 text-center text-sm font-extrabold tabular-nums">{qty}</span>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm btn-icon"
-                          style={{ minWidth: 36, minHeight: 36 }}
-                          onClick={() => bumpCart(r.id, 1)}
-                        >
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
 
-              <div className="flex items-center justify-between mt-4 text-sm">
-                <span className="text-zinc-400">В корзине: {cartItems.reduce((s, it) => s + it.qty, 0)} шт.</span>
-                <span className="font-extrabold text-yellow-400 tabular-nums">
-                  <Money value={cartTotal} />
-                </span>
-              </div>
-              <button type="button" className="btn btn-primary w-full mt-2" onClick={submitOrder}>
-                <Check size={16} />
-                Предзаказ
-              </button>
+                  <div className="flex items-center justify-between gap-2 mt-4 text-sm">
+                    <span className="text-zinc-400">
+                      В корзине: {cartItems.reduce((s, it) => s + it.qty, 0)} шт.
+                    </span>
+                    <span className="font-extrabold text-yellow-400 tabular-nums">
+                      <Money value={cartTotal} />
+                    </span>
+                  </div>
+                  <button type="button" className="btn btn-primary w-full mt-2" onClick={submitOrder}>
+                    <Check size={16} />
+                    Предзаказ
+                  </button>
+                </>
+              )}
             </Card>
 
             <Card title="Мои заказы">
@@ -691,32 +748,46 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                   {myOrders.map((o) => {
                     const meta = ORDER_META[o.status] || { kind: 'muted', label: o.status };
                     const wait = minsSince(o.createdAt);
+                    const canCancel = o.status === 'queued' || o.status === 'cooking';
                     return (
                       <div key={o.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 min-w-0">
                             <span className="text-sm font-extrabold tracking-wider">{o.code}</span>
-                            <StatusBadge kind={meta.kind}>{meta.label}</StatusBadge>
+                            <StatusBadge kind={meta.kind}>
+                              <span className="whitespace-nowrap">{meta.label}</span>
+                            </StatusBadge>
                           </div>
-                          <div className="flex items-center gap-1 text-[11px] text-zinc-400">
+                          <div className="flex items-center gap-1 text-[11px] text-zinc-400 whitespace-nowrap">
                             <Clock size={12} />
                             {o.status === 'done'
                               ? 'Выдан'
-                              : `Ожидание: ${wait} мин`}
+                              : o.status === 'cancelled'
+                                ? 'Отменён'
+                                : `Ожидание: ${wait} мин`}
                           </div>
                         </div>
                         <div className="mt-2 space-y-0.5">
                           {(o.items || []).map((it, idx) => (
-                            <div key={idx} className="flex justify-between text-xs text-zinc-400">
-                              <span>
+                            <div key={idx} className="flex justify-between gap-2 text-xs text-zinc-400">
+                              <span className="truncate">
                                 {it.name} × {it.qty}
                               </span>
-                              <span className="tabular-nums">
+                              <span className="tabular-nums shrink-0">
                                 <Money value={it.price * it.qty} />
                               </span>
                             </div>
                           ))}
                         </div>
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm w-full mt-2.5"
+                            onClick={() => cancelOrder(o)}
+                          >
+                            Отменить предзаказ
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -731,49 +802,55 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
           <>
             {/* Тренеры */}
             <Card title="Запись к тренеру" sub="Выберите удобный слот">
-              <div className="space-y-3">
-                {contracts.map((c) => {
-                  const free = Math.max(0, (Number(c.blocksTotal) || 0) - (Number(c.blocksUsed) || 0));
-                  const slot = slots[c.id] || 'Утро';
-                  return (
-                    <div key={c.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
-                      <div className="flex items-start gap-3">
-                        <div className="h-10 w-10 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
-                          <Users size={16} className="text-yellow-400" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-extrabold">{c.trainerName}</div>
-                          <div className="text-[11px] text-zinc-400">
-                            {c.type === 'rent' ? 'Аренда зала' : 'Процент от занятий'} · свободно блоков: {free}
+              {contracts.length === 0 ? (
+                <Empty text="Тренеры скоро появятся">
+                  <span className="text-[11px] text-zinc-400">Запись откроется после подключения договоров</span>
+                </Empty>
+              ) : (
+                <div className="space-y-3">
+                  {contracts.map((c) => {
+                    const free = Math.max(0, (Number(c.blocksTotal) || 0) - (Number(c.blocksUsed) || 0));
+                    const slot = slots[c.id] || 'Утро';
+                    return (
+                      <div key={c.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
+                        <div className="flex items-start gap-3">
+                          <div className="h-10 w-10 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
+                            <Users size={16} className="text-yellow-400" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-extrabold truncate">{c.trainerName}</div>
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              {c.type === 'rent' ? 'Аренда зала' : 'Процент от занятий'} · свободно блоков: {free}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div className="flex gap-2 mt-2.5">
-                        {SLOTS.map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            className={`chip ${slot === s ? 'chip-active' : ''}`}
-                            onClick={() => setSlots((p) => ({ ...p, [c.id]: s }))}
-                          >
-                            {s}
-                          </button>
-                        ))}
-                      </div>
-                      {booked[c.id] ? (
-                        <div className="mt-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
-                          <CheckCircle2 size={13} className="inline mr-1 -mt-0.5" />
-                          Вы записаны: <b>{c.trainerName}</b> · {booked[c.id]}
+                        <div className="flex flex-wrap gap-2 mt-2.5">
+                          {SLOTS.map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              className={`chip ${slot === s ? 'chip-active' : ''}`}
+                              onClick={() => setSlots((p) => ({ ...p, [c.id]: s }))}
+                            >
+                              {s}
+                            </button>
+                          ))}
                         </div>
-                      ) : (
-                        <button type="button" className="btn btn-primary w-full mt-2.5" onClick={() => bookTrainer(c)}>
-                          Записаться
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                        {booked[c.id] ? (
+                          <div className="mt-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
+                            <CheckCircle2 size={13} className="inline mr-1 -mt-0.5" />
+                            Вы записаны: <b className="truncate">{c.trainerName}</b> · {booked[c.id]}
+                          </div>
+                        ) : (
+                          <button type="button" className="btn btn-primary w-full mt-2.5" onClick={() => bookTrainer(c)}>
+                            Записаться
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </Card>
 
             {/* Книга идей */}
@@ -788,7 +865,7 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
               </Field>
               <button type="button" className="btn btn-primary w-full mt-3" onClick={submitIdea}>
                 <Lightbulb size={16} />
-                Предложите идею клубу
+                Отправить идею
               </button>
 
               <div className="space-y-2 mt-4">
@@ -797,14 +874,34 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                 ) : (
                   ideasBook.map((ib) => {
                     const meta = IDEA_META[ib.status] || { kind: 'muted', label: ib.status };
+                    const mine = ib.memberId === m.id;
                     return (
-                      <ListRow
-                        key={ib.id}
-                        left={<Lightbulb size={16} className="text-purple-400 shrink-0" />}
-                        title={ib.text}
-                        sub={`${fmtDate(ib.date)}${ib.memberId === m.id ? ' · ваша идея' : ''}`}
-                        right={<StatusBadge kind={meta.kind}>{meta.label}</StatusBadge>}
-                      />
+                      <div key={ib.id} className="flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <ListRow
+                            left={<Lightbulb size={16} className="text-purple-400 shrink-0" />}
+                            title={ib.text}
+                            sub={`${fmtDate(ib.date)}${mine ? ' · ваша идея' : ''}`}
+                            right={
+                              <StatusBadge kind={meta.kind}>
+                                <span className="whitespace-nowrap">{meta.label}</span>
+                              </StatusBadge>
+                            }
+                          />
+                        </div>
+                        {mine && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm btn-icon shrink-0"
+                            style={{ minWidth: 36, minHeight: 36 }}
+                            onClick={() => deleteIdea(ib)}
+                            title="Удалить идею"
+                            aria-label="Удалить идею"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     );
                   })
                 )}
@@ -813,63 +910,81 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
 
             {/* Партнёры */}
             <Card title="Партнёры клуба" sub="Скидки по QR-карте резидента">
-              <div className="space-y-2">
-                {partners.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-                  >
-                    <div className="h-9 w-9 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
-                      <Store size={16} className="text-sky-400" />
+              {partners.length === 0 ? (
+                <Empty text="Партнёры скоро появятся">
+                  <span className="text-[11px] text-zinc-400">Скидки появятся после подписания договоров</span>
+                </Empty>
+              ) : (
+                <div className="space-y-2">
+                  {partners.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
+                    >
+                      <div className="h-9 w-9 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0">
+                        <Store size={16} className="text-sky-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold truncate">{p.name}</div>
+                        <div className="text-[11px] text-zinc-400 truncate">{p.desc}</div>
+                      </div>
+                      <StatusBadge kind="nc">
+                        <span className="whitespace-nowrap">−{p.discount}</span>
+                      </StatusBadge>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-bold truncate">{p.name}</div>
-                      <div className="text-[11px] text-zinc-400 truncate">{p.desc}</div>
-                    </div>
-                    <StatusBadge kind="nc">−{p.discount}</StatusBadge>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </Card>
 
             {/* Челленджи */}
             <Card title="Челленджи и триггеры" sub="Выполняйте — получайте NC">
-              <div className="space-y-3">
-                {challenges.map((ch) => {
-                  const pct = Math.min(100, Math.round((Number(ch.progress) / Math.max(1, Number(ch.target))) * 100));
-                  const done = Number(ch.progress) >= Number(ch.target);
-                  return (
-                    <div key={ch.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-sm font-extrabold">
-                            {done ? (
-                              <Trophy size={14} className="text-yellow-400 shrink-0" />
-                            ) : (
-                              <Target size={14} className="text-sky-400 shrink-0" />
-                            )}
-                            <span className="truncate">{ch.title}</span>
+              {challenges.length === 0 ? (
+                <Empty text="Челленджей пока нет">
+                  <span className="text-[11px] text-zinc-400">Новые испытания появятся в ближайшее время</span>
+                </Empty>
+              ) : (
+                <div className="space-y-3">
+                  {challenges.map((ch) => {
+                    const pct = Math.min(100, Math.round((Number(ch.progress) / Math.max(1, Number(ch.target))) * 100));
+                    const done = Number(ch.progress) >= Number(ch.target);
+                    return (
+                      <div key={ch.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-sm font-extrabold">
+                              {done ? (
+                                <Trophy size={14} className="text-yellow-400 shrink-0" />
+                              ) : (
+                                <Target size={14} className="text-sky-400 shrink-0" />
+                              )}
+                              <span className="truncate">{ch.title}</span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 mt-0.5 break-words">{ch.desc}</div>
                           </div>
-                          <div className="text-[11px] text-zinc-400 mt-0.5">{ch.desc}</div>
+                          <StatusBadge kind="nc">
+                            <span className="whitespace-nowrap">
+                              +{Number(ch.reward).toLocaleString('ru-RU')} NC
+                            </span>
+                          </StatusBadge>
                         </div>
-                        <StatusBadge kind="nc">+{Number(ch.reward).toLocaleString('ru-RU')} NC</StatusBadge>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 mt-2">
+                          <span className="whitespace-nowrap">
+                            Прогресс: <b className="text-zinc-300 tabular-nums">{ch.progress}/{ch.target}</b>
+                          </span>
+                          <span className="whitespace-nowrap">до {fmtDate(ch.ends)}</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-zinc-800 overflow-hidden mt-1.5">
+                          <div
+                            className={`h-full rounded-full ${done ? 'bg-emerald-400' : 'bg-yellow-400'}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-zinc-500 mt-2">
-                        <span>
-                          Прогресс: <b className="text-zinc-300 tabular-nums">{ch.progress}/{ch.target}</b>
-                        </span>
-                        <span>до {fmtDate(ch.ends)}</span>
-                      </div>
-                      <div className="h-2 rounded-full bg-zinc-800 overflow-hidden mt-1.5">
-                        <div
-                          className={`h-full rounded-full ${done ? 'bg-emerald-400' : 'bg-yellow-400'}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </Card>
 
             {/* Кошелёк / доп.статус */}
@@ -892,14 +1007,30 @@ export default function ClientPWA({ member, onOpenCoachPro }) {
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2 mt-3 text-[11px] text-zinc-500">
+              <div className="flex items-center gap-2 mt-3 text-[11px] text-zinc-400 flex-wrap">
                 <Handshake size={13} className="shrink-0" />
-                Код друга: <b className="text-zinc-300">{m.referralCode}</b> · +3 000 NC вам и другу
+                <span className="min-w-0 truncate">
+                  Код друга: <b className="text-zinc-300">{m.referralCode}</b> · +3 000 NC вам и другу
+                </span>
               </div>
             </Card>
           </>
         )}
       </div>
+
+      {/* просмотр историй: markStoryView / markStoryClick выполняются внутри StoryViewer */}
+      {storyView && (
+        <StoryViewer
+          stories={storyView.stories}
+          startIndex={storyView.startIndex}
+          viewerId={m.id}
+          onClose={() => setStoryView(null)}
+          onCta={(st) => {
+            const label = st?.cta?.label || st?.cta?.action || st?.title || 'переход';
+            showInfo(true, `Действие: ${label}`);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -3,6 +3,12 @@
 // Sonka SK-X60) подключаются только через защищённый API-мост (см. supabase/migrations).
 
 export const ROLES = {
+  developer: {
+    id: 'developer',
+    label: 'Разработчик (служебный)',
+    short: 'Dev',
+    desc: 'Всё как у Владельца + диагностика; не виден в списках персонала',
+  },
   owner: {
     id: 'owner',
     label: 'Руководитель / Владелец',
@@ -50,11 +56,12 @@ export const SECTIONS = {
   client_pwa: { label: 'Кабинет резидента', roles: ['client'] },
 };
 
+// Разработчик видит всё, что видит Владелец (+ служебная диагностика в App)
 export const can = (role, section) =>
-  Boolean(SECTIONS[section] && SECTIONS[section].roles.includes(role));
+  Boolean(SECTIONS[section] && (SECTIONS[section].roles.includes(role) || role === 'developer'));
 
 export const sectionsForRole = (role) =>
-  Object.entries(SECTIONS).filter(([, s]) => s.roles.includes(role)).map(([k, s]) => ({ id: k, ...s }));
+  Object.entries(SECTIONS).filter(([, s]) => s.roles.includes(role) || role === 'developer').map(([k, s]) => ({ id: k, ...s }));
 
 // Чувствительные операции — пишутся в audit_log
 export const SENSITIVE_OPS = [
@@ -62,11 +69,3 @@ export const SENSITIVE_OPS = [
   'inventory.revision', 'contract.change', 'scan.import', 'member.freeze',
 ];
 
-// Мок-пользователи для локального режима (Supabase не подключён)
-export const MOCK_USERS = [
-  { id: 'u_owner', role: 'owner', name: 'Азамат Нурланов', title: 'Владелец клуба' },
-  { id: 'u_admin', role: 'admin', name: 'Дана Сериковна', title: 'Старший администратор' },
-  { id: 'u_trainer', role: 'trainer', name: 'Ержан Касым', title: 'Тренер по силовой' },
-  { id: 'u_tech', role: 'tech', name: 'Марат Оспанов', title: 'Техперсонал' },
-  { id: 'u_client', role: 'client', name: 'Тимур Алиев', title: 'Резидент · WARRIOR' },
-];

@@ -19,6 +19,7 @@ import {
   TrendingUp,
   ScanLine,
   ShieldCheck,
+  Sparkles,
   Megaphone,
   ShoppingBag,
   Dumbbell,
@@ -34,14 +35,18 @@ import ReceiptModal from './components/ReceiptModal';
 import SubscriptionsModal from './components/SubscriptionsModal';
 import QuickSaleModal from './components/QuickSaleModal';
 import PromosAndTrainersModal from './components/PromosAndTrainersModal';
-import { ROLES, MOCK_USERS } from './lib/rbac';
-import { getMember } from './lib/api';
+import { ROLES } from './lib/rbac';
+import * as Auth from './lib/auth';
+import { getMember, listMembers } from './lib/api';
 import ClientPWA from './sections/ClientPWA';
 import TrainerPortal from './sections/TrainerPortal';
 import ReceptionDesk from './sections/ReceptionDesk';
 import Warehouse from './sections/Warehouse';
 import MaintenanceLog from './sections/MaintenanceLog';
 import DirectorPanel from './sections/DirectorPanel';
+import StaffPanel from './sections/StaffPanel';
+import StoriesAdmin from './sections/StoriesAdmin';
+import AuthGate from './components/AuthGate';
 
 function BuiltInClientCabinet({
   session,
@@ -764,9 +769,11 @@ const TABS = [
   { id: 'warehouse', label: 'Склад А/Б', short: 'Склад', Icon: Package, roles: ['owner', 'admin', 'tech'] },
   { id: 'maintenance', label: 'Поломки и хоззадачи', short: 'Поломки', Icon: Wrench, roles: ['owner', 'admin', 'trainer', 'tech'] },
   { id: 'director', label: 'Панель руководителя', short: 'Финансы', Icon: TrendingUp, roles: ['owner'] },
+  { id: 'stories', label: 'Сторис и акции', short: 'Сторис', Icon: Sparkles, roles: ['owner', 'admin'] },
+  { id: 'staff', label: 'Персонал', short: 'Персонал', Icon: ShieldCheck, roles: ['owner'] },
 ];
 
-const tabsForRole = (role) => TABS.filter((t) => !t.roles || !role || t.roles.includes(role));
+const tabsForRole = (role) => TABS.filter((t) => !t.roles || !role || role === 'developer' || t.roles.includes(role));
 
 const initialsOf = (s = '') =>
   String(s)
@@ -840,44 +847,16 @@ function EmptyState({ text, children }) {
 }
 
 
-/* Выбор роли: локальный режим, пока Supabase-ключи не подставлены */
-function RoleGate({ onPick }) {
-  return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-3">
-        <div className="text-center space-y-1 mb-4">
-          <div className="text-2xl font-extrabold tracking-tight">
-            NOMAD <span className="text-yellow-400">Fitness</span> CRM
-          </div>
-          <p className="text-xs text-zinc-400">
-            Костанай · @nomad_fitness_kst · v4.0 — выберите роль (локальный режим: Supabase не подключён)
-          </p>
-        </div>
-        {MOCK_USERS.map((u) => (
-          <button
-            key={u.id}
-            type="button"
-            onClick={() => onPick(u)}
-            className="w-full text-left rounded-2xl border border-zinc-800 bg-zinc-900 p-4 hover:border-yellow-400/50 transition"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-extrabold">{ROLES[u.role].label}</div>
-                <div className="text-[11px] text-zinc-400 mt-0.5 truncate">{u.name} · {u.title}</div>
-              </div>
-              <span className="badge badge-outline shrink-0">{ROLES[u.role].short}</span>
-            </div>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+const getDbMembers = () => listMembers();
 
 export default function App() {
   const [viewMode, setViewMode] = useState('staff'); // staff | client
-  const [activeRole, setActiveRole] = useState(null); // RBAC v4.0: null = экран выбора роли
-  const activeUser = MOCK_USERS.find((u) => u.role === activeRole) || null;
+  const [authTick, setAuthTick] = useState(0); // триггер перерендова после входа/выхода
+  const localCtx = !isSupabaseConfigured ? Auth.currentUser() : null;
+  const activeUser = !isSupabaseConfigured
+    ? (localCtx ? localCtx.user : null)
+    : { role: 'admin', name: (session && session.user && session.user.email) || 'Сотрудник' };
+  const activeRole = activeUser ? activeUser.role : null;
   const [tab, setTab] = useState('overview'); // overview | clients | promos | shop | team
   const [session, setSession] = useState(null);
   const [role, setRole] = useState('staff');
@@ -1241,35 +1220,46 @@ export default function App() {
     }
   };
 
-  if (!isSupabaseConfigured && !activeRole) {
+  // Локальный режим: своя авторизация — чистый старт, первый пользователь = Владелец
+  if (!isSupabaseConfigured && !localCtx) {
+    return <AuthGate onAuthed={() => { setAuthTick((t) => t + 1); setTab('overview'); }} notify={showToast} />;
+  }
+  if (!isSupabaseConfigured && localCtx.user.role === 'client') {
     return (
-      <RoleGate
-        onPick={(u) => {
-          setActiveRole(u.role);
-          setViewMode(u.role === 'client' ? 'client' : 'staff');
-          setTab('overview');
-        }}
-      />
+      <div className="min-h-screen bg-zinc-950 pb-10">
+        <div className="flex justify-end max-w-5xl mx-auto px-4 pt-3">
+          <button
+            type="button"
+            onClick={() => { Auth.logout(); setAuthTick((t) => t + 1); }}
+            className="btn btn-secondary btn-sm"
+          >
+            Выйти из кабинета
+          </button>
+        </div>
+        <ClientPWA
+          member={localCtx.member}
+          onOpenCoachPro={() => showToast('Мост с CoachPro: личная карточка открывается защищённым API')}
+        />
+      </div>
     );
   }
 
   if (viewMode === 'client') {
-    if (!isSupabaseConfigured && activeRole === 'client') {
+    // Легальный предпросмотр PWA — только для Владельца/Разработчика (локальный режим)
+    if (!isSupabaseConfigured) {
+      const previewMember = localCtx && (getDbMembers()[0] || localCtx.member);
       return (
         <div className="min-h-screen bg-zinc-950 pb-10">
-          <div className="flex justify-end max-w-5xl mx-auto px-4 pt-3">
-            <button
-              type="button"
-              onClick={() => { setActiveRole(null); setViewMode('staff'); }}
-              className="btn btn-secondary btn-sm"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              Сменить роль
-            </button>
+          <div className="flex justify-end max-w-5xl mx-auto px-4 pt-3 gap-2">
+            {Auth.isStaffManager(activeUser) && (
+              <button type="button" onClick={() => setViewMode('staff')} className="btn btn-secondary btn-sm">
+                <ShieldCheck className="w-4 h-4" /> Выйти из предпросмотра
+              </button>
+            )}
           </div>
           <ClientPWA
-            member={getMember('m1')}
-            onOpenCoachPro={() => showToast('Мост с CoachPro: откроется личная карточка (защищённый API)')}
+            member={previewMember}
+            onOpenCoachPro={() => showToast('Мост с CoachPro: личная карточка открывается защищённым API')}
           />
         </div>
       );
@@ -1415,22 +1405,34 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="badge badge-outline hidden sm:inline-flex uppercase tracking-wide">
-              {activeUser ? ROLES[activeUser.role].short : isAdmin ? 'Администратор' : 'Сотрудник'}
+            <span className="badge badge-outline hidden sm:inline-flex uppercase tracking-wide whitespace-nowrap">
+              {activeUser && ROLES[activeUser.role] ? ROLES[activeUser.role].short : isAdmin ? 'Администратор' : 'Сотрудник'}
             </span>
-            {!isSupabaseConfigured && (
+            {!isSupabaseConfigured && Auth.isStaffManager(activeUser) && (
               <button
                 type="button"
-                onClick={() => { setActiveRole(null); setViewMode('staff'); }}
+                onClick={() => {
+                  if (!getDbMembers().length) { showToast('Нет клиентов для предпросмотра — зарегистрируйте на ресепшене'); return; }
+                  setViewMode('client');
+                }}
                 className="btn btn-secondary btn-sm"
+                title="Предпросмотр кабинета резидента"
               >
-                <ShieldCheck className="w-4 h-4" />
-                <span className="hidden sm:inline">Сменить роль</span>
+                <span className="hidden sm:inline">Предпросмотр PWA</span>
+                <span className="sm:hidden">PWA</span>
               </button>
             )}
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => {
+                if (!isSupabaseConfigured) {
+                  Auth.logout();
+                  setViewMode('staff');
+                  setAuthTick((t) => t + 1);
+                } else {
+                  handleLogout();
+                }
+              }}
               aria-label="Выйти"
               className="btn btn-secondary btn-icon"
             >
@@ -1486,11 +1488,13 @@ export default function App() {
         )}
 
         {/* ===================== ОБЗОР ===================== */}
-        {tab === 'trainer' && <TrainerPortal user={activeUser || MOCK_USERS[2]} />}
-        {tab === 'reception' && <ReceptionDesk user={activeUser || MOCK_USERS[1]} />}
-        {tab === 'warehouse' && <Warehouse user={activeUser || MOCK_USERS[1]} />}
-        {tab === 'maintenance' && <MaintenanceLog user={activeUser || MOCK_USERS[3]} />}
-        {tab === 'director' && <DirectorPanel user={activeUser || MOCK_USERS[0]} />}
+        {tab === 'staff' && <StaffPanel user={activeUser} />}
+        {tab === 'stories' && <StoriesAdmin user={activeUser} />}
+        {tab === 'trainer' && <TrainerPortal user={activeUser} />}
+        {tab === 'reception' && <ReceptionDesk user={activeUser} />}
+        {tab === 'warehouse' && <Warehouse user={activeUser} />}
+        {tab === 'maintenance' && <MaintenanceLog user={activeUser} />}
+        {tab === 'director' && <DirectorPanel user={activeUser} />}
 
         {tab === 'overview' && (
           <div className="space-y-5">

@@ -1,7 +1,10 @@
 // ==================== Портал тренера NomadFiT ====================
 // Вкладки: Мой доход · Инициативы · Сигналы
 import { useEffect, useState } from 'react';
-import { Wallet, Lightbulb, Siren, ExternalLink, Plus, Check, ArrowRight, Wrench } from 'lucide-react';
+import {
+  Wallet, Lightbulb, Siren, ExternalLink, Plus, Check, ArrowRight, Wrench,
+  Pencil, Trash2, X,
+} from 'lucide-react';
 import { Card, Stat, StatusBadge, ListRow, Empty, Field, inputCls, Money } from '../components/ui';
 import {
   listContracts,
@@ -12,7 +15,7 @@ import {
   listTickets,
   createTicket,
 } from '../lib/api';
-import { subscribe } from '../lib/mockdb';
+import { subscribe, updateDb } from '../lib/mockdb';
 
 const TABS = [
   { id: 'income', label: 'Мой доход', Icon: Wallet },
@@ -61,6 +64,9 @@ export default function TrainerPortal({ user }) {
   const [ideaFilter, setIdeaFilter] = useState('all');
   const [ideaTitle, setIdeaTitle] = useState('');
   const [ideaText, setIdeaText] = useState('');
+  const [editId, setEditId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editText, setEditText] = useState('');
 
   const ideas = listIdeas();
   const filteredIdeas = ideaFilter === 'all' ? ideas : ideas.filter((i) => i.status === ideaFilter);
@@ -78,6 +84,38 @@ export default function TrainerPortal({ user }) {
 
   const moveIdea = (id, status) => {
     patchIdea(id, { status });
+    setTick((t) => t + 1);
+  };
+
+  const startEditIdea = (idea) => {
+    setEditId(idea.id);
+    setEditTitle(idea.title || '');
+    setEditText(idea.text || '');
+  };
+
+  const cancelEditIdea = () => {
+    setEditId(null);
+    setEditTitle('');
+    setEditText('');
+  };
+
+  const saveEditIdea = (e) => {
+    e.preventDefault();
+    const title = editTitle.trim();
+    const text = editText.trim();
+    if (!editId || !title || !text) return;
+    patchIdea(editId, { title, text });
+    cancelEditIdea();
+    setTick((t) => t + 1);
+  };
+
+  const deleteIdea = (idea) => {
+    if (!window.confirm(`Удалить инициативу «${idea.title}»?`)) return;
+    updateDb((d) => {
+      d.ideas = d.ideas.filter((x) => x.id !== idea.id);
+      return d;
+    });
+    if (editId === idea.id) cancelEditIdea();
     setTick((t) => t + 1);
   };
 
@@ -139,7 +177,13 @@ export default function TrainerPortal({ user }) {
             hint="сумма по договорам"
             tone="accent"
           />
-          {contracts.length === 0 && <Empty text="Договоров пока нет" />}
+          {contracts.length === 0 && (
+            <Empty text="Договор не подключён">
+              <span className="text-[11px] text-zinc-400">
+                Обратитесь к владельцу клуба — после подключения договора здесь появится доход и списание блоков
+              </span>
+            </Empty>
+          )}
           {contracts.map((c) => {
             const total = Number(c.blocksTotal) || 0;
             const used = Number(c.blocksUsed) || 0;
@@ -152,7 +196,9 @@ export default function TrainerPortal({ user }) {
                 sub={c.trainerName}
                 action={
                   <StatusBadge kind={isRent ? 'nc' : 'violet'}>
-                    {isRent ? <Money value={c.rate} /> : `${c.rate}%`}
+                    <span className="whitespace-nowrap">
+                      {isRent ? <Money value={c.rate} /> : `${c.rate}%`}
+                    </span>
                   </StatusBadge>
                 }
               >
@@ -255,35 +301,109 @@ export default function TrainerPortal({ user }) {
             ))}
           </div>
 
-          {filteredIdeas.length === 0 && <Empty text="Инициатив в этой категории нет" />}
+          {filteredIdeas.length === 0 && (
+            <Empty text={ideas.length === 0 ? 'Инициатив пока нет — предложите первую' : 'Инициатив в этой категории нет'} />
+          )}
           <div className="space-y-3">
             {filteredIdeas.map((idea) => {
               const st = IDEA_STATUS[idea.status] || IDEA_STATUS.new;
               const mine = idea.trainerName === (user?.name || '');
+              const editing = editId === idea.id;
               return (
                 <Card
                   key={idea.id}
                   title={idea.title}
                   sub={`${idea.trainerName} · ${idea.createdAt}`}
-                  action={<StatusBadge kind={st.kind}>{st.label}</StatusBadge>}
+                  action={
+                    <StatusBadge kind={st.kind}>
+                      <span className="whitespace-nowrap">{st.label}</span>
+                    </StatusBadge>
+                  }
                 >
-                  <p className="text-sm text-zinc-300 leading-relaxed">{idea.text}</p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <span className="badge bg-zinc-800/60 text-zinc-300 border-zinc-700">Голоса: {idea.votes}</span>
-                    {mine && idea.status === 'new' && (
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => moveIdea(idea.id, 'review')}>
-                        В работу
-                      </button>
-                    )}
-                    {mine && idea.status !== 'done' && (
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveIdea(idea.id, 'done')}>
-                        Готово
-                      </button>
-                    )}
-                    {mine && idea.status === 'done' && (
-                      <span className="text-[11px] text-emerald-400">Ваша инициатива закрыта</span>
-                    )}
-                  </div>
+                  {editing ? (
+                    <form className="space-y-3" onSubmit={saveEditIdea}>
+                      <Field label="Заголовок">
+                        <input
+                          className={inputCls}
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          maxLength={80}
+                        />
+                      </Field>
+                      <Field label="Суть идеи">
+                        <textarea
+                          className={`${inputCls} min-h-[84px] resize-y`}
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          maxLength={400}
+                        />
+                      </Field>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          disabled={!editTitle.trim() || !editText.trim()}
+                        >
+                          <Check size={14} />
+                          Сохранить
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={cancelEditIdea}>
+                          <X size={14} />
+                          Отмена
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <p className="text-sm text-zinc-300 leading-relaxed break-words">{idea.text}</p>
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <span className="badge bg-zinc-800/60 text-zinc-300 border-zinc-700 whitespace-nowrap">
+                          Голоса: {idea.votes}
+                        </span>
+                        {mine && idea.status === 'new' && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => moveIdea(idea.id, 'review')}
+                          >
+                            В работу
+                          </button>
+                        )}
+                        {mine && idea.status !== 'done' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => moveIdea(idea.id, 'done')}
+                          >
+                            Готово
+                          </button>
+                        )}
+                        {mine && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => startEditIdea(idea)}
+                          >
+                            <Pencil size={14} />
+                            Изменить
+                          </button>
+                        )}
+                        {mine && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => deleteIdea(idea)}
+                          >
+                            <Trash2 size={14} />
+                            Удалить
+                          </button>
+                        )}
+                        {mine && idea.status === 'done' && (
+                          <span className="text-[11px] text-emerald-400">Ваша инициатива закрыта</span>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </Card>
               );
             })}
@@ -335,11 +455,12 @@ export default function TrainerPortal({ user }) {
 
           <Card
             title="Перейти в CoachPro"
-            sub="Внешний трекер тренировок (мост-заглушка)"
+            sub="Служебный мост · внешний трекер тренировок"
             action={<ExternalLink size={18} className="text-yellow-400" />}
           >
             <p className="text-sm text-zinc-400 mb-3">
-              Открывает рабочее пространство тренера: программы, сеты, прогресс клиентов.
+              Служебный мост к внешнему приложению CoachPro. Сейчас переход недоступен — карточка оставлена
+              как заглушка интеграции без обещаний по функциям.
             </p>
             <button
               type="button"
@@ -351,7 +472,7 @@ export default function TrainerPortal({ user }) {
             </button>
             {coachMsg && (
               <p className="text-xs text-sky-400 mt-2">
-                CoachPro: открытие внешнего приложения — действие-заглушка без перехода.
+                CoachPro: открытие внешнего приложения — служебный мост, перехода нет.
               </p>
             )}
           </Card>
@@ -367,10 +488,14 @@ export default function TrainerPortal({ user }) {
                   title={t.title}
                   sub={`${t.place} · ${t.createdAt}`}
                   right={
-                    <span className="flex items-center gap-1.5">
-                      <StatusBadge kind={pr.kind}>{pr.label}</StatusBadge>
+                    <span className="flex items-center gap-1.5 flex-wrap justify-end">
+                      <StatusBadge kind={pr.kind}>
+                        <span className="whitespace-nowrap">{pr.label}</span>
+                      </StatusBadge>
                       <StatusBadge kind={t.status === 'done' ? 'ok' : t.status === 'in_progress' ? 'nc' : 'muted'}>
-                        {t.status === 'done' ? 'Готово' : t.status === 'in_progress' ? 'В работе' : 'Открыт'}
+                        <span className="whitespace-nowrap">
+                          {t.status === 'done' ? 'Готово' : t.status === 'in_progress' ? 'В работе' : 'Открыт'}
+                        </span>
                       </StatusBadge>
                     </span>
                   }
