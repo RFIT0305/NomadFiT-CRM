@@ -301,7 +301,7 @@ function BuiltInClientCabinet({
     }
   };
 
-  if (!session) {
+  if (!session && !localCtx) {
     return (
       <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
@@ -852,13 +852,14 @@ const getDbMembers = () => listMembers();
 export default function App() {
   const [viewMode, setViewMode] = useState('staff'); // staff | client
   const [authTick, setAuthTick] = useState(0); // триггер перерендова после входа/выхода
-  const localCtx = !isSupabaseConfigured ? Auth.currentUser() : null;
-  const activeUser = !isSupabaseConfigured
-    ? (localCtx ? localCtx.user : null)
-    : { role: 'admin', name: (session && session.user && session.user.email) || 'Сотрудник' };
-  const activeRole = activeUser ? activeUser.role : null;
   const [tab, setTab] = useState('overview'); // overview | clients | promos | shop | team
   const [session, setSession] = useState(null);
+  // ВАЖНО: только ПОСЛЕ объявления session — иначе TDZ-падение при включённом Supabase
+  const localCtx = Auth.currentUser();
+  const activeUser = localCtx
+    ? localCtx.user
+    : { role: 'admin', name: (session && session.user && session.user.email) || 'Сотрудник' };
+  const activeRole = activeUser ? activeUser.role : null;
   const [role, setRole] = useState('staff');
   const [authLoading, setAuthLoading] = useState(true);
   const [loginEmail, setLoginEmail] = useState('');
@@ -1220,11 +1221,11 @@ export default function App() {
     }
   };
 
-  // Локальный режим: своя авторизация — чистый старт, первый пользователь = Владелец
-  if (!isSupabaseConfigured && !localCtx) {
+  // Единый вход: чистый старт, первый пользователь = Владелец (и с Supabase, и без)
+  if (!localCtx) {
     return <AuthGate onAuthed={() => { setAuthTick((t) => t + 1); setTab('overview'); }} notify={showToast} />;
   }
-  if (!isSupabaseConfigured && localCtx.user.role === 'client') {
+  if (localCtx.user.role === 'client') {
     return (
       <div className="min-h-screen bg-zinc-950 pb-10">
         <div className="flex justify-end max-w-5xl mx-auto px-4 pt-3">
@@ -1245,8 +1246,8 @@ export default function App() {
   }
 
   if (viewMode === 'client') {
-    // Легальный предпросмотр PWA — только для Владельца/Разработчика (локальный режим)
-    if (!isSupabaseConfigured) {
+    // Легальный предпросмотр PWA — только для Владельца/Разработчика
+    {
       const previewMember = localCtx && (getDbMembers()[0] || localCtx.member);
       return (
         <div className="min-h-screen bg-zinc-950 pb-10">
@@ -1425,13 +1426,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                if (!isSupabaseConfigured) {
-                  Auth.logout();
-                  setViewMode('staff');
-                  setAuthTick((t) => t + 1);
-                } else {
-                  handleLogout();
-                }
+                Auth.logout();
+                setViewMode('staff');
+                setAuthTick((t) => t + 1);
+                if (isSupabaseConfigured) handleLogout();
               }}
               aria-label="Выйти"
               className="btn btn-secondary btn-icon"
