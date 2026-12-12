@@ -8,5 +8,25 @@
   <body class="bg-zinc-950 text-zinc-100 antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+    <script>
+      // Защита от «чёрного экрана»: если скрипты не выполнились (файл открыт напрямую
+      // с диска или браузер показал закэшированную старую сборку) — объясняем причину.
+      setTimeout(function () {
+        var root = document.getElementById('root');
+        if (root && root.children.length === 0) {
+          var isFile = location.protocol === 'file:';
+          root.innerHTML = '<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0B0C0E;color:#E4E4E7;font-family:system-ui,sans-serif;text-align:center;padding:24px">'
+            + '<div style="font-size:38px">&#9888;&#65039;</div>'
+            + '<div style="font-weight:800;font-size:16px">Приложение не загрузилось</div>'
+            + '<div style="font-size:13px;color:#A1A1AA;max-width:340px;line-height:1.5">'
+            + (isFile
+              ? 'Файл открыт напрямую с диска &mdash; браузер запрещает запуск модулей так. Откройте сайт или выполните <b>npm run dev</b>.'
+              : 'Скорее всего браузер показывает старую версию страницы. Нажмите «Обновить» (или Ctrl+F5).')
+            + '</div>'
+            + '<button onclick="location.reload()" style="background:#FACC15;color:#0B0C0E;font-weight:800;border:0;border-radius:14px;padding:12px 22px;font-size:14px;cursor:pointer">Обновить</button>'
+            + '</div>';
+        }
+      }, 2500);
+    </script>
   </body>
 </html>
