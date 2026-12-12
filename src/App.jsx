@@ -14,6 +14,11 @@ import {
   MessageCircle,
   ExternalLink,
   LayoutDashboard,
+  Package,
+  Wrench,
+  TrendingUp,
+  ScanLine,
+  ShieldCheck,
   Megaphone,
   ShoppingBag,
   Dumbbell,
@@ -29,6 +34,14 @@ import ReceiptModal from './components/ReceiptModal';
 import SubscriptionsModal from './components/SubscriptionsModal';
 import QuickSaleModal from './components/QuickSaleModal';
 import PromosAndTrainersModal from './components/PromosAndTrainersModal';
+import { ROLES, MOCK_USERS } from './lib/rbac';
+import { getMember } from './lib/api';
+import ClientPWA from './sections/ClientPWA';
+import TrainerPortal from './sections/TrainerPortal';
+import ReceptionDesk from './sections/ReceptionDesk';
+import Warehouse from './sections/Warehouse';
+import MaintenanceLog from './sections/MaintenanceLog';
+import DirectorPanel from './sections/DirectorPanel';
 
 function BuiltInClientCabinet({
   session,
@@ -739,13 +752,21 @@ function BuiltInClientCabinet({
 
 /* ===================== NOMAD UI: вспомогательные части ===================== */
 
+// roles: кому показывать вкладку (v4.0 RBAC); без roles — всем сотрудникам
 const TABS = [
   { id: 'overview', label: 'Обзор', short: 'Обзор', Icon: LayoutDashboard },
-  { id: 'clients', label: 'Клиенты', short: 'Клиенты', Icon: Users },
+  { id: 'clients', label: 'Клиенты', short: 'Клиенты', Icon: Users, roles: ['owner', 'admin'] },
+  { id: 'reception', label: 'Ресепшен', short: 'Ресепшен', Icon: ScanLine, roles: ['owner', 'admin'] },
   { id: 'promos', label: 'Реклама и партнёры', short: 'Реклама', Icon: Megaphone },
   { id: 'shop', label: 'Магазин и бар', short: 'Магазин', Icon: ShoppingBag },
-  { id: 'team', label: 'Тренеры и тарифы', short: 'Тренеры', Icon: Dumbbell },
+  { id: 'team', label: 'Тренеры и тарифы', short: 'Тренеры', Icon: Dumbbell, roles: ['owner', 'admin'] },
+  { id: 'trainer', label: 'Портал тренера', short: 'Тренер', Icon: Dumbbell, roles: ['owner', 'trainer'] },
+  { id: 'warehouse', label: 'Склад А/Б', short: 'Склад', Icon: Package, roles: ['owner', 'admin', 'tech'] },
+  { id: 'maintenance', label: 'Поломки и хоззадачи', short: 'Поломки', Icon: Wrench, roles: ['owner', 'admin', 'trainer', 'tech'] },
+  { id: 'director', label: 'Панель руководителя', short: 'Финансы', Icon: TrendingUp, roles: ['owner'] },
 ];
+
+const tabsForRole = (role) => TABS.filter((t) => !t.roles || !role || t.roles.includes(role));
 
 const initialsOf = (s = '') =>
   String(s)
@@ -819,8 +840,44 @@ function EmptyState({ text, children }) {
 }
 
 
+/* Выбор роли: локальный режим, пока Supabase-ключи не подставлены */
+function RoleGate({ onPick }) {
+  return (
+    <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
+      <div className="w-full max-w-md space-y-3">
+        <div className="text-center space-y-1 mb-4">
+          <div className="text-2xl font-extrabold tracking-tight">
+            NOMAD <span className="text-yellow-400">Fitness</span> CRM
+          </div>
+          <p className="text-xs text-zinc-400">
+            Костанай · @nomad_fitness_kst · v4.0 — выберите роль (локальный режим: Supabase не подключён)
+          </p>
+        </div>
+        {MOCK_USERS.map((u) => (
+          <button
+            key={u.id}
+            type="button"
+            onClick={() => onPick(u)}
+            className="w-full text-left rounded-2xl border border-zinc-800 bg-zinc-900 p-4 hover:border-yellow-400/50 transition"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold">{ROLES[u.role].label}</div>
+                <div className="text-[11px] text-zinc-400 mt-0.5 truncate">{u.name} · {u.title}</div>
+              </div>
+              <span className="badge badge-outline shrink-0">{ROLES[u.role].short}</span>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [viewMode, setViewMode] = useState('staff'); // staff | client
+  const [activeRole, setActiveRole] = useState(null); // RBAC v4.0: null = экран выбора роли
+  const activeUser = MOCK_USERS.find((u) => u.role === activeRole) || null;
   const [tab, setTab] = useState('overview'); // overview | clients | promos | shop | team
   const [session, setSession] = useState(null);
   const [role, setRole] = useState('staff');
@@ -1184,7 +1241,39 @@ export default function App() {
     }
   };
 
+  if (!isSupabaseConfigured && !activeRole) {
+    return (
+      <RoleGate
+        onPick={(u) => {
+          setActiveRole(u.role);
+          setViewMode(u.role === 'client' ? 'client' : 'staff');
+          setTab('overview');
+        }}
+      />
+    );
+  }
+
   if (viewMode === 'client') {
+    if (!isSupabaseConfigured && activeRole === 'client') {
+      return (
+        <div className="min-h-screen bg-zinc-950 pb-10">
+          <div className="flex justify-end max-w-5xl mx-auto px-4 pt-3">
+            <button
+              type="button"
+              onClick={() => { setActiveRole(null); setViewMode('staff'); }}
+              className="btn btn-secondary btn-sm"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Сменить роль
+            </button>
+          </div>
+          <ClientPWA
+            member={getMember('m1')}
+            onOpenCoachPro={() => showToast('Мост с CoachPro: откроется личная карточка (защищённый API)')}
+          />
+        </div>
+      );
+    }
     return (
       <>
         <BuiltInClientCabinet
@@ -1327,8 +1416,18 @@ export default function App() {
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="badge badge-outline hidden sm:inline-flex uppercase tracking-wide">
-              {isAdmin ? 'Администратор' : 'Сотрудник'}
+              {activeUser ? ROLES[activeUser.role].short : isAdmin ? 'Администратор' : 'Сотрудник'}
             </span>
+            {!isSupabaseConfigured && (
+              <button
+                type="button"
+                onClick={() => { setActiveRole(null); setViewMode('staff'); }}
+                className="btn btn-secondary btn-sm"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span className="hidden sm:inline">Сменить роль</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleLogout}
@@ -1342,7 +1441,7 @@ export default function App() {
 
         {/* Вкладки для планшета и компьютера */}
         <nav className="hidden md:flex max-w-5xl mx-auto px-4 pb-3 gap-2 overflow-x-auto no-scrollbar">
-          {TABS.map((t) => (
+          {tabsForRole(activeRole).map((t) => (
             <button
               key={t.id}
               type="button"
@@ -1387,6 +1486,12 @@ export default function App() {
         )}
 
         {/* ===================== ОБЗОР ===================== */}
+        {tab === 'trainer' && <TrainerPortal user={activeUser || MOCK_USERS[2]} />}
+        {tab === 'reception' && <ReceptionDesk user={activeUser || MOCK_USERS[1]} />}
+        {tab === 'warehouse' && <Warehouse user={activeUser || MOCK_USERS[1]} />}
+        {tab === 'maintenance' && <MaintenanceLog user={activeUser || MOCK_USERS[3]} />}
+        {tab === 'director' && <DirectorPanel user={activeUser || MOCK_USERS[0]} />}
+
         {tab === 'overview' && (
           <div className="space-y-5">
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1858,7 +1963,7 @@ export default function App() {
       {/* ===== Нижняя навигация (телефон) ===== */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-zinc-950/95 backdrop-blur border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-5">
-          {TABS.map((t) => {
+          {tabsForRole(activeRole).map((t) => {
             const active = tab === t.id;
             return (
               <button
